@@ -1,0 +1,45 @@
+# === Security: Tuya Credentials, Licenses & Wi-Fi Secrets (0.B.3) ===
+secrets_local.h
+**/secrets_local.h
+tuya_config_local.h
+**/tuya_config_local.h
+tuya_config_secrets.h
+**/tuya_config_secrets.h
+*.key
+*license*
+*.pem
+*.p12
+*.crt
+.env
+.env.*
+
+# === TuyaOpen / ESP-IDF Vendor & Build Outputs (AGENTS.md) ===
+TuyaOpen/
+vendor/
+tuyaos/
+.build/
+build/
+dist/
+*.using_config
+output/
+.log/
+*.log
+sdkconfig
+sdkconfig.old
+dependencies.lock
+managed_components/
+
+# === Python Simulator & Test Artifacts ===
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# === OS & Editor Temporary Files ===
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.tmp

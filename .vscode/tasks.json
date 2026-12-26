@@ -1,0 +1,222 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "ESP32: Build Firmware (WSL)",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/esp32_tool.ps1",
+                "-Action",
+                "build"
+            ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "icon": {
+                "id": "flame",
+                "color": "terminal.ansiBlue"
+            },
+            "detail": "Bien dich firmware_esp32 bang TuyaOpen (tos.py) trong WSL2 (Ctrl+Shift+B)",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: Flash App (0x20000)",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/esp32_tool.ps1",
+                "-Action",
+                "flash-app"
+            ],
+            "icon": {
+                "id": "zap",
+                "color": "terminal.ansiYellow"
+            },
+            "detail": "Nap nhanh phan vung App (0x20000), giu nguyen License & Wi-Fi",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true,
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: Flash Full QIO (0x0)",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/esp32_tool.ps1",
+                "-Action",
+                "flash-full"
+            ],
+            "icon": {
+                "id": "cloud-upload",
+                "color": "terminal.ansiCyan"
+            },
+            "detail": "Nap day du Bootloader + Partition 8MB + OTA + App (0x0), giu License",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true,
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: Monitor Log (115200)",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/esp32_tool.ps1",
+                "-Action",
+                "monitor"
+            ],
+            "icon": {
+                "id": "vm",
+                "color": "terminal.ansiGreen"
+            },
+            "detail": "Mo UART0 Monitor 115200 bps va go CLI (Ctrl+] de thoat)",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true,
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: Build + Flash + Monitor",
+            "dependsOn": [
+                "ESP32: Build Firmware (WSL)",
+                "ESP32: Flash App (0x20000)",
+                "ESP32: Monitor Log (115200)"
+            ],
+            "dependsOrder": "sequence",
+            "icon": {
+                "id": "play",
+                "color": "terminal.ansiGreen"
+            },
+            "detail": "Chay lien mach 1 cham: Build WSL -> Nap App -> Mo Serial Monitor",
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: Flash ID Check",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/esp32_tool.ps1",
+                "-Action",
+                "flash-id"
+            ],
+            "icon": {
+                "id": "chip",
+                "color": "terminal.ansiWhite"
+            },
+            "detail": "Kiem tra giao tiep mach nap va xac nhan chip ESP32 8MB Flash",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "ESP32: Erase Flash (Xoa trang 8MB)",
+            "type": "shell",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/esp32_tool.ps1",
+                "-Action",
+                "erase-flash"
+            ],
+            "icon": {
+                "id": "trash",
+                "color": "terminal.ansiRed"
+            },
+            "detail": "CANH BAO: Xoa sach toan bo 8MB Flash (mat ca License UUID/AuthKey!)",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "focus": true,
+                "clear": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "RO: Run PC MCU Simulator (GUI)",
+            "type": "shell",
+            "command": "python",
+            "args": [
+                "${workspaceFolder}/tools/pc_mcu_simulator/main_sim.py"
+            ],
+            "icon": {
+                "id": "device-desktop",
+                "color": "terminal.ansiMagenta"
+            },
+            "detail": "Mo giao dien PC Main MCU Simulator + Packet Sniffer 9 byte",
+            "presentation": {
+                "reveal": "silent",
+                "panel": "dedicated"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "RO: Run Simulator Unit Tests (pytest)",
+            "type": "shell",
+            "command": "python",
+            "args": [
+                "-m",
+                "pytest",
+                "${workspaceFolder}/tools/pc_mcu_simulator/tests/test_simulator.py",
+                "-v"
+            ],
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            },
+            "icon": {
+                "id": "beaker",
+                "color": "terminal.ansiGreen"
+            },
+            "detail": "Chay bo kiem thu tu dong 13 Golden Vectors & Safety Override",
+            "presentation": {
+                "reveal": "always",
+                "panel": "dedicated",
+                "clear": true
+            },
+            "problemMatcher": []
+        }
+    ]
+}

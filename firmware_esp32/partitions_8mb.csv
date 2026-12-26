@@ -1,0 +1,12 @@
+# Bảng phân vùng Flash 8 MB (0x800000) cho ESP32-WROOM-32E-N8 (8 phân vùng, đã bỏ mcu_ota)
+# CẢNH BÁO TƯƠNG THÍCH SDK: Phân vùng "tuya" (data, 0xAA) bắt buộc đặt 256 KB tại 0x7C0000
+# để khớp trực tiếp với tkl_flash.c của TuyaOpen-esp32 (yêu cầu tối thiểu 136 KB cho Key+KV+UF).
+# Name,         Type,   SubType,    Offset,     Size,       Flags
+nvs,            data,   nvs,        0x009000,   0x010000,
+otadata,        data,   ota,        0x019000,   0x002000,
+phy_init,       data,   phy,        0x01B000,   0x001000,
+ota_0,          app,    ota_0,      0x020000,   0x280000,
+ota_1,          app,    ota_1,      0x2A0000,   0x280000,
+offline_buf,    data,   0x41,       0x620000,   0x040000,
+coredump,       data,   coredump,   0x660000,   0x010000,
+tuya,           data,   0xAA,       0x7C0000,   0x040000,

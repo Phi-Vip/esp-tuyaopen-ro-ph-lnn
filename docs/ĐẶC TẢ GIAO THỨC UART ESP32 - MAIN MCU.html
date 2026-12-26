@@ -1,0 +1,2389 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đặc Tả Giao Thức UART ESP32 ↔ Main MCU (Khung Cố Định 9 Byte) — v1.0</title>
+  <style>
+    /* =========================================================================
+       Hệ thống biến màu Light / Dark — Tự chứa 100%, không phụ thuộc CDN ngoài
+       ========================================================================= */
+    :root {
+      --bg-page: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f1f5f9;
+      --bg-code: #0f172a;
+      --bg-code-inline: #eef2ff;
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #64748b;
+      --text-code-inline: #3730a3;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --emerald-border: #a7f3d0;
+
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
+
+      --rose: #dc2626;
+      --rose-soft: #fef2f2;
+      --rose-border: #fecaca;
+
+      --purple: #7c3aed;
+      --purple-soft: #f5f3ff;
+      --purple-border: #ddd6fe;
+
+      --cyan: #0891b2;
+      --cyan-soft: #ecfeff;
+      --cyan-border: #a5f3fc;
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.07);
+      --sidebar-w: 280px;
+      --topbar-h: 58px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg-page: #0b1120;
+      --bg-surface: #111827;
+      --bg-subtle: #1e293b;
+      --bg-code: #020617;
+      --bg-code-inline: #1e293b;
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --text-code-inline: #93c5fd;
+      --border: #1f2937;
+      --border-strong: #334155;
+
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --accent-border: rgba(59, 130, 246, 0.35);
+
+      --emerald: #34d399;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --emerald-border: rgba(16, 185, 129, 0.35);
+
+      --amber: #fbbf24;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --amber-border: rgba(245, 158, 11, 0.35);
+
+      --rose: #f87171;
+      --rose-soft: rgba(239, 68, 68, 0.15);
+      --rose-border: rgba(239, 68, 68, 0.35);
+
+      --purple: #a78bfa;
+      --purple-soft: rgba(139, 92, 246, 0.15);
+      --purple-border: rgba(139, 92, 246, 0.35);
+
+      --cyan: #22d3ee;
+      --cyan-soft: rgba(6, 182, 212, 0.14);
+      --cyan-border: rgba(6, 182, 212, 0.35);
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+      --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: calc(var(--topbar-h) + 18px); }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      font-size: 14.5px;
+      line-height: 1.65;
+      color: var(--text-primary);
+      background: var(--bg-page);
+    }
+
+    /* =========================================================================
+       Topbar cố định & Sidebar mục lục
+       ========================================================================= */
+    .topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--topbar-h);
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      z-index: 100;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-badge {
+      background: var(--accent);
+      color: #fff;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.4px;
+      flex-shrink: 0;
+    }
+
+    .topbar-title {
+      font-weight: 700;
+      font-size: 15px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .version-pill {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      color: var(--emerald);
+      border: 1px solid var(--emerald-border);
+      flex-shrink: 0;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      font-family: var(--font-sans);
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      color: #fff;
+      border-color: var(--accent-hover);
+    }
+    .btn-sm {
+      padding: 3px 8px;
+      font-size: 12px;
+      border-radius: 5px;
+    }
+    .btn-menu { display: none; }
+
+    .layout {
+      display: flex;
+      padding-top: var(--topbar-h);
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: fixed;
+      top: var(--topbar-h);
+      left: 0;
+      bottom: 0;
+      width: var(--sidebar-w);
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 18px 14px 28px;
+      z-index: 90;
+    }
+
+    .sidebar-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--text-muted);
+      padding: 0 10px 8px;
+    }
+
+    .toc-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .toc-list a {
+      display: block;
+      padding: 7px 10px;
+      margin-bottom: 2px;
+      border-radius: 7px;
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 13.5px;
+      font-weight: 500;
+      transition: background 0.15s, color 0.15s;
+    }
+    .toc-list a:hover {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+    }
+    .toc-list a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .toc-sub {
+      list-style: none;
+      margin: 0 0 6px 14px;
+      padding: 0 0 0 10px;
+      border-left: 1px solid var(--border);
+    }
+    .toc-sub a {
+      font-size: 12.5px;
+      padding: 4px 8px;
+      color: var(--text-muted);
+    }
+
+    .sidebar-quick {
+      margin-top: 18px;
+      padding: 12px;
+      border-radius: 9px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .sidebar-quick-title {
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: var(--text-primary);
+    }
+    .sidebar-quick-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 2px 0;
+      color: var(--text-secondary);
+    }
+    .sidebar-quick-row code {
+      font-size: 11.5px;
+      padding: 0 4px;
+    }
+
+    /* =========================================================================
+       Nội dung chính
+       ========================================================================= */
+    .main {
+      margin-left: var(--sidebar-w);
+      flex: 1;
+      min-width: 0;
+      padding: 28px 36px 80px;
+      max-width: calc(var(--sidebar-w) + 1120px);
+    }
+
+    .hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 26px 28px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 24px;
+      line-height: 1.3;
+      letter-spacing: -0.3px;
+    }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 10px;
+      margin: 16px 0 18px;
+    }
+
+    .meta-card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 13px;
+      font-size: 13px;
+    }
+    .meta-card-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      margin-bottom: 3px;
+    }
+
+    .principles {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .principle-item {
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      background: var(--bg-page);
+      border-radius: 8px;
+      padding: 10px 13px;
+      font-size: 13.2px;
+    }
+    .principle-item strong { color: var(--text-primary); }
+
+    section.doc-section {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px 28px;
+      margin-bottom: 22px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    h2 {
+      margin: 0 0 16px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--border);
+      font-size: 19px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+
+    h3 {
+      margin: 22px 0 10px;
+      font-size: 15.5px;
+      color: var(--text-primary);
+    }
+
+    p { margin: 0 0 12px; color: var(--text-secondary); }
+    ul, ol { margin: 0 0 14px; padding-left: 22px; color: var(--text-secondary); }
+    li { margin-bottom: 5px; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.89em;
+      background: var(--bg-code-inline);
+      color: var(--text-code-inline);
+      padding: 1.5px 5px;
+      border-radius: 4px;
+    }
+
+    /* =========================================================================
+       Badges & Callouts
+       ========================================================================= */
+    .badge {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+    .badge-esp2mcu { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border); }
+    .badge-mcu2esp { background: var(--emerald-soft); color: var(--emerald); border: 1px solid var(--emerald-border); }
+    .badge-both    { background: var(--purple-soft); color: var(--purple); border: 1px solid var(--purple-border); }
+    .badge-warn    { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+    .badge-danger  { background: var(--rose-soft); color: var(--rose); border: 1px solid var(--rose-border); }
+    .badge-ro      { background: var(--bg-subtle); color: var(--text-muted); border: 1px solid var(--border-strong); }
+    .badge-rw      { background: var(--cyan-soft); color: var(--cyan); border: 1px solid var(--cyan-border); }
+
+    .callout {
+      border-radius: 10px;
+      padding: 13px 16px;
+      margin: 14px 0;
+      font-size: 13.5px;
+      border: 1px solid var(--border);
+    }
+    .callout-note {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--text-primary);
+    }
+    .callout-warn {
+      background: var(--rose-soft);
+      border-color: var(--rose-border);
+      color: var(--text-primary);
+    }
+    .callout-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* =========================================================================
+       Bảng dữ liệu kỹ thuật
+       ========================================================================= */
+    .table-wrap {
+      overflow-x: auto;
+      margin: 12px 0 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+
+    th {
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      font-weight: 700;
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+
+    td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      color: var(--text-secondary);
+    }
+
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--bg-subtle); }
+
+    /* =========================================================================
+       Sơ đồ khung 9 byte trực quan
+       ========================================================================= */
+    .frame-diagram {
+      display: grid;
+      grid-template-columns: repeat(9, minmax(76px, 1fr));
+      gap: 6px;
+      margin: 14px 0 10px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+
+    .byte-box {
+      border-radius: 9px;
+      padding: 10px 6px;
+      text-align: center;
+      border: 1.5px solid var(--border-strong);
+      background: var(--bg-subtle);
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .byte-box:hover, .byte-box.active {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+    }
+    .byte-idx {
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .byte-val {
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 14px;
+      margin-bottom: 3px;
+    }
+    .byte-role {
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .b-hdr  { background: var(--purple-soft); border-color: var(--purple-border); }
+    .b-hdr .byte-val { color: var(--purple); }
+    .b-dir  { background: var(--accent-soft); border-color: var(--accent-border); }
+    .b-dir .byte-val { color: var(--accent); }
+    .b-cmd  { background: var(--cyan-soft); border-color: var(--cyan-border); }
+    .b-cmd .byte-val { color: var(--cyan); }
+    .b-pay  { background: var(--emerald-soft); border-color: var(--emerald-border); }
+    .b-pay .byte-val { color: var(--emerald); }
+    .b-chk  { background: var(--amber-soft); border-color: var(--amber-border); }
+    .b-chk .byte-val { color: var(--amber); }
+    .b-tail { background: var(--rose-soft); border-color: var(--rose-border); }
+    .b-tail .byte-val { color: var(--rose); }
+
+    .frame-detail-banner {
+      background: var(--bg-subtle);
+      border: 1px dashed var(--border-strong);
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 16px;
+    }
+
+    /* =========================================================================
+       Khối Code C + Nút Copy
+       ========================================================================= */
+    .code-block {
+      position: relative;
+      background: var(--bg-code);
+      color: #e2e8f0;
+      border-radius: 10px;
+      overflow: hidden;
+      margin: 12px 0 16px;
+      border: 1px solid #1e293b;
+    }
+    .code-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 14px;
+      background: rgba(255, 255, 255, 0.05);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    .code-block pre {
+      margin: 0;
+      padding: 14px 16px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    .copy-code-btn {
+      background: rgba(255, 255, 255, 0.1);
+      color: #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 5px;
+      padding: 3px 9px;
+      font-size: 11.5px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-weight: 600;
+    }
+    .copy-code-btn:hover { background: rgba(255, 255, 255, 0.2); }
+
+    /* Tô màu cú pháp C thủ công gọn nhẹ */
+    .c-kw  { color: #c084fc; }
+    .c-pp  { color: #38bdf8; }
+    .c-ty  { color: #34d399; }
+    .c-num { color: #fbbf24; }
+    .c-fn  { color: #60a5fa; }
+    .c-cm  { color: #64748b; font-style: italic; }
+
+    /* =========================================================================
+       Bitfield Visual (FLAGS 8-bit & Fault 16-bit)
+       ========================================================================= */
+    .bitfield-grid {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(78px, 1fr));
+      gap: 5px;
+      margin: 10px 0 14px;
+      overflow-x: auto;
+    }
+    .bit-cell {
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 7px 6px;
+      text-align: center;
+      background: var(--bg-subtle);
+      font-size: 11.5px;
+    }
+    .bit-cell.used {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+    }
+    .bit-cell.fault-mcu {
+      background: var(--rose-soft);
+      border-color: var(--rose-border);
+    }
+    .bit-cell.fault-esp {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+    }
+    .bit-num {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-weight: 700;
+    }
+    .bit-name {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 11.5px;
+      color: var(--text-primary);
+      margin-top: 2px;
+      word-break: break-word;
+    }
+
+    /* =========================================================================
+       Sơ đồ tuần tự SVG (Sequence Diagrams)
+       ========================================================================= */
+    .seq-card {
+      background: var(--bg-page);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin: 10px 0 18px;
+      overflow-x: auto;
+    }
+    .seq-card svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+    }
+    .svg-box-esp  { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+    .svg-box-mcu  { fill: var(--emerald-soft); stroke: var(--emerald); stroke-width: 1.5; }
+    .svg-note     { fill: var(--bg-surface); stroke: var(--border-strong); stroke-width: 1.2; }
+    .svg-warn     { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.2; }
+    .svg-line     { stroke: var(--border-strong); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .svg-arr-esp  { stroke: var(--accent); stroke-width: 2; fill: none; }
+    .svg-arr-mcu  { stroke: var(--emerald); stroke-width: 2; fill: none; }
+    .svg-txt      { fill: var(--text-primary); font-family: var(--font-sans); font-size: 12.5px; font-weight: 600; }
+    .svg-mono     { fill: var(--text-primary); font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+    .svg-muted    { fill: var(--text-muted); font-family: var(--font-sans); font-size: 11.5px; }
+
+    /* =========================================================================
+       Golden Vector Hex Cell & Interactive Tool
+       ========================================================================= */
+    .hex-cell {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .hex-str {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      background: var(--bg-code);
+      color: #38bdf8;
+      padding: 4px 8px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+
+    .tool-panel {
+      background: var(--bg-page);
+      border: 1.5px solid var(--accent-border);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-top: 20px;
+    }
+    .tool-tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      padding: 7px 14px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .tool-pane { display: none; }
+    .tool-pane.active { display: block; }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .text-input, .select-input {
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      padding: 8px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+    }
+    .text-input:focus, .select-input:focus {
+      outline: 2px solid var(--accent-border);
+      border-color: var(--accent);
+    }
+    .builder-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .field-group label {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .field-group input, .field-group select {
+      width: 100%;
+    }
+    .result-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 13px 15px;
+      font-size: 13.5px;
+    }
+    .result-ok   { border-left: 4px solid var(--emerald); }
+    .result-err  { border-left: 4px solid var(--rose); }
+
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 9px 15px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: var(--shadow-md);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 200;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* =========================================================================
+       Responsive Mobile / Tablet
+       ========================================================================= */
+    @media (max-width: 960px) {
+      .btn-menu { display: inline-flex; }
+      .sidebar {
+        transform: translateX(-100%);
+        transition: transform 0.2s ease;
+        box-shadow: var(--shadow-md);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .main {
+        margin-left: 0;
+        padding: 20px 16px 64px;
+      }
+      .version-pill { display: none; }
+      section.doc-section, .hero { padding: 18px 16px; }
+    }
+
+    /* =========================================================================
+       Tối ưu khi In / Xuất PDF
+       ========================================================================= */
+    @media print {
+      .topbar, .sidebar, .tool-panel, .copy-code-btn, .btn, .filter-bar, .toast {
+        display: none !important;
+      }
+      body { background: #fff; color: #000; font-size: 11.5pt; }
+      .layout { display: block; padding-top: 0; }
+      .main { margin: 0; padding: 0; max-width: none; }
+      section.doc-section, .hero {
+        box-shadow: none;
+        border: 1px solid #cbd5e1;
+        break-inside: avoid-page;
+        margin-bottom: 14px;
+        padding: 14px 16px;
+      }
+      table { font-size: 10pt; }
+      .hex-str { background: #f1f5f9; color: #0f172a; border: 1px solid #cbd5e1; }
+      .code-block { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
+      .code-header { background: #e2e8f0; color: #0f172a; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Thanh điều khiển trên cùng -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="btn btn-menu" id="btnMenu" type="button" aria-label="Mở mục lục">☰ Mục lục</button>
+      <span class="brand-badge">UART ICD 9B</span>
+      <span class="topbar-title">Đặc Tả Giao Thức UART: ESP32 ↔ Main MCU</span>
+      <span class="version-pill">v1.0 — Protocol Baseline</span>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn" href="#tool-tester" style="text-decoration:none;">🧪 Kiểm tra Hex</a>
+      <button class="btn" id="btnTheme" type="button" title="Chuyển chế độ Sáng / Tối">🌙 Tối</button>
+      <button class="btn btn-primary" id="btnPrint" type="button" title="In hoặc lưu thành PDF">🖨️ In / PDF</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- Sidebar mục lục cố định -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-label">Mục lục tài liệu</div>
+      <ul class="toc-list" id="tocList">
+        <li><a href="#sec-1">1. Lớp Vật Lý &amp; Đấu Nối</a></li>
+        <li><a href="#sec-2">2. Khung 9 Byte &amp; Checksum</a></li>
+        <li>
+          <a href="#sec-3">3. ESP32 → Main MCU (0x02)</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-3-1">3.1. Lệnh 0x12 (Control)</a></li>
+            <li><a href="#sec-3-2">3.2. Lệnh 0x22 (Query / ACK)</a></li>
+          </ul>
+        </li>
+        <li>
+          <a href="#sec-4">4. Main MCU → ESP32 (0x01)</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-4-1">4.1. 6 Nhóm &amp; Reset Wi-Fi</a></li>
+            <li><a href="#sec-4-2">4.2. Byte FLAGS (0x11 D0)</a></li>
+            <li><a href="#sec-4-3">4.3. Bitmap Lỗi fault 16-bit</a></li>
+            <li><a href="#sec-4-4">4.4. Quy Ước Mã Hóa Giá Trị</a></li>
+          </ul>
+        </li>
+        <li>
+          <a href="#sec-5">5. Vận Hành, Timing &amp; Lỗi</a>
+          <ul class="toc-sub">
+            <li><a href="#sec-5-1">5.1. Đồng Bộ Khởi Động</a></li>
+            <li><a href="#sec-5-2">5.2. Confirm-State &amp; Retry</a></li>
+            <li><a href="#sec-5-3">5.3. Reset Wi-Fi Nút Cứng</a></li>
+            <li><a href="#sec-5-4">5.4. Timing Contract</a></li>
+          </ul>
+        </li>
+        <li>
+          <a href="#sec-6">6. Golden Test Vectors (13)</a>
+          <ul class="toc-sub">
+            <li><a href="#tool-tester">🧪 Công cụ Decode &amp; Build Hex</a></li>
+          </ul>
+        </li>
+        <li><a href="#sec-7">7. Phụ Lục: 26 DP Tuya ↔ UART</a></li>
+      </ul>
+
+      <div class="sidebar-quick">
+        <div class="sidebar-quick-title">📌 Thông số tra nhanh</div>
+        <div class="sidebar-quick-row"><span>Baud / Format</span><code>115200 8N1</code></div>
+        <div class="sidebar-quick-row"><span>Điện áp</span><code>3.3V TTL</code></div>
+        <div class="sidebar-quick-row"><span>Khung cố định</span><code>9 byte</code></div>
+        <div class="sidebar-quick-row"><span>Header / Tail</span><code>0xA0 / 0xAF</code></div>
+        <div class="sidebar-quick-row"><span>MCU → ESP32</span><code>DIR = 0x01</code></div>
+        <div class="sidebar-quick-row"><span>ESP32 → MCU</span><code>DIR = 0x02</code></div>
+        <div class="sidebar-quick-row"><span>Byte Order</span><code>Big-Endian</code></div>
+        <div class="sidebar-quick-row"><span>MCU Response</span><code>&lt; 200 ms</code></div>
+      </div>
+    </aside>
+
+    <!-- Nội dung chính -->
+    <main class="main">
+      <!-- Phần mở đầu / Thông tin tài liệu -->
+      <div class="hero">
+        <h1>ĐẶC TẢ GIAO THỨC UART GIỮA ESP32 VÀ MAIN MCU (KHUNG CỐ ĐỊNH 9 BYTE)</h1>
+        <div class="meta-grid">
+          <div class="meta-card">
+            <div class="meta-card-label">Phiên bản tài liệu</div>
+            <code>v1.0 — Protocol Baseline</code><br>
+            <span style="color:var(--text-muted);font-size:12px;">Synced with Plan v2.0 — TuyaOpen</span>
+          </div>
+          <div class="meta-card">
+            <div class="meta-card-label">Phạm vi áp dụng (ICD / Single Source of Truth)</div>
+            <strong>ESP32-WROOM-32E-N8</strong> (IoT Co-Processor) ↔ <strong>Main MCU</strong> (Bo công suất máy lọc nước RO nóng nhanh &amp; ion kiềm)
+          </div>
+          <div class="meta-card">
+            <div class="meta-card-label">Đối tượng sử dụng</div>
+            Kỹ sư Firmware <strong>ESP32 (TuyaOpen / TuyaOS)</strong> &amp; Kỹ sư Firmware <strong>Main MCU (STM32 / GD32 / Nuvoton / ...)</strong>
+          </div>
+        </div>
+
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:6px;">Nguyên tắc thiết kế cốt lõi:</div>
+        <div class="principles">
+          <div class="principle-item">
+            <strong>1. Khung cố định duy nhất 9 byte</strong> (<code>0xA0 ... 0xAF</code>) cho cả 2 chiều — không độ dài biến thiên, không TLV, không JSON.
+          </div>
+          <div class="principle-item">
+            <strong>2. Không Heartbeat &amp; Không MCU Main OTA</strong> — tối giản tối đa tải UART và dung lượng code cho Main MCU.
+          </div>
+          <div class="principle-item">
+            <strong>3. Confirm-State &amp; Safety Override:</strong> Main MCU luôn giữ quyền phủ quyết an toàn; ESP32 tuyệt đối không tự xác nhận trạng thái giả lên App trước khi nhận khung phản hồi thật từ Main MCU.
+          </div>
+          <div class="principle-item">
+            <strong>4. Độc lập ngoại vi IoT:</strong> LED trạng thái mạng nối trực tiếp <code>GPIO2</code> trên ESP32; lịch <code>eco_schedule</code> (<code>DP 104</code>) lưu và tự chạy trên ESP32 (tới giờ chỉ bắn lệnh <code>0x12</code> xuống Main MCU).
+          </div>
+        </div>
+      </div>
+
+      <!-- =====================================================================
+           MỤC 1: LỚP VẬT LÝ & ĐẤU NỐI PHẦN CỨNG
+           ===================================================================== -->
+      <section class="doc-section" id="sec-1">
+        <h2><span class="sec-num">1</span> Lớp Vật Lý &amp; Đấu Nối Phần Cứng</h2>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tham số</th>
+                <th>Giá trị chuẩn</th>
+                <th>Ghi chú</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Tốc độ Baud</strong></td>
+                <td><code>115200 bps</code></td>
+                <td>Sai số xung clock cho phép <code>&lt; ±2%</code></td>
+              </tr>
+              <tr>
+                <td><strong>Định dạng khung UART</strong></td>
+                <td><code>8-N-1</code></td>
+                <td>8 bit dữ liệu, không Parity, 1 Stop bit, không Flow Control</td>
+              </tr>
+              <tr>
+                <td><strong>Mức điện áp logic</strong></td>
+                <td><code>3.3V CMOS/TTL</code></td>
+                <td><span class="badge badge-danger">CẢNH BÁO</span> <strong>Cấm</strong> đưa mức 5V trực tiếp vào <code>GPIO21</code>/<code>GPIO22</code> của ESP32 (nếu Main MCU chạy 5V bắt buộc qua mạch dịch mức)</td>
+              </tr>
+              <tr>
+                <td><strong>Thời gian truyền 1 khung 9 byte</strong></td>
+                <td><code>~0.78 ms</code></td>
+                <td><code>9 byte × 10 bit / 115200 bps</code> — truyền trọn 6 nhóm đồng bộ chỉ mất <code>~4.7 ms</code></td>
+              </tr>
+              <tr>
+                <td><strong>Thứ tự byte đa-byte</strong></td>
+                <td><strong>Big-Endian (MSB trước)</strong></td>
+                <td>Áp dụng cho mọi trường 16-bit (<code>fault</code>, <code>tds_in</code>, <code>tds_out</code>, <code>water_total</code>)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Sơ đồ đấu nối chân chuẩn</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tín hiệu</th>
+                <th>ESP32-WROOM-32E-N8 (<code>UART2</code>)</th>
+                <th>Main MCU (Bo công suất)</th>
+                <th>Ghi chú phần cứng</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>ESP32 TX → MCU RX</strong></td>
+                <td><code>GPIO21</code> (<code>UART2_TX</code>)</td>
+                <td><code>UART_RX</code></td>
+                <td>Khuyến nghị gắn trở nối tiếp <code>100–330 Ω</code> chống nhiễu</td>
+              </tr>
+              <tr>
+                <td><strong>MCU TX → ESP32 RX</strong></td>
+                <td><code>GPIO22</code> (<code>UART2_RX</code>)</td>
+                <td><code>UART_TX</code></td>
+                <td>Khuyến nghị gắn trở nối tiếp <code>100–330 Ω</code> chống nhiễu</td>
+              </tr>
+              <tr>
+                <td><strong>Mass chung</strong></td>
+                <td><code>GND</code></td>
+                <td><code>GND</code></td>
+                <td>Bắt buộc nối chung điểm tham chiếu đất</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           MỤC 2: CẤU TRÚC KHUNG CỐ ĐỊNH 9 BYTE & CHECKSUM
+           ===================================================================== -->
+      <section class="doc-section" id="sec-2">
+        <h2><span class="sec-num">2</span> Cấu Trúc Khung Cố Định 9 Byte &amp; Checksum</h2>
+        <p>Mọi gói tin trao đổi 2 chiều đều tuân thủ duy nhất một cấu trúc <strong>9 byte</strong> (bấm vào từng ô byte bên dưới để xem giải thích nhanh):</p>
+
+        <div class="frame-diagram" id="frameDiagram">
+          <div class="byte-box b-hdr active" data-info="Byte 0 — Header: Cố định 0xA0. Đánh dấu điểm bắt đầu khung 9 byte.">
+            <div class="byte-idx">Byte 0</div>
+            <div class="byte-val">0xA0</div>
+            <div class="byte-role">Header</div>
+          </div>
+          <div class="byte-box b-dir" data-info="Byte 1 — DIR: 0x01 = Main MCU → ESP32 | 0x02 = ESP32 → Main MCU. Tham gia tính Checksum.">
+            <div class="byte-idx">Byte 1</div>
+            <div class="byte-val">DIR</div>
+            <div class="byte-role">Hướng</div>
+          </div>
+          <div class="byte-box b-cmd" data-info="Byte 2 — CMD: Mã lệnh / Mã nhóm dữ liệu (0x12, 0x22 chiều xuống; 0x11, 0x13..0x17, 0x21 chiều lên).">
+            <div class="byte-idx">Byte 2</div>
+            <div class="byte-val">CMD</div>
+            <div class="byte-role">Mã lệnh</div>
+          </div>
+          <div class="byte-box b-pay" data-info="Byte 3 — D0: Byte payload thứ nhất (Sub-CMD, FLAGS, High Byte, hoặc Level 1). Không dùng điền 0x00.">
+            <div class="byte-idx">Byte 3</div>
+            <div class="byte-val">D0</div>
+            <div class="byte-role">Payload 0</div>
+          </div>
+          <div class="byte-box b-pay" data-info="Byte 4 — D1: Byte payload thứ hai. Không dùng điền 0x00.">
+            <div class="byte-idx">Byte 4</div>
+            <div class="byte-val">D1</div>
+            <div class="byte-role">Payload 1</div>
+          </div>
+          <div class="byte-box b-pay" data-info="Byte 5 — D2: Byte payload thứ ba. Không dùng điền 0x00.">
+            <div class="byte-idx">Byte 5</div>
+            <div class="byte-val">D2</div>
+            <div class="byte-role">Payload 2</div>
+          </div>
+          <div class="byte-box b-pay" data-info="Byte 6 — D3: Byte payload thứ tư. Không dùng điền 0x00.">
+            <div class="byte-idx">Byte 6</div>
+            <div class="byte-val">D3</div>
+            <div class="byte-role">Payload 3</div>
+          </div>
+          <div class="byte-box b-chk" data-info="Byte 7 — CHK: Tổng cộng dồn 6 byte từ Byte 1 (DIR) đến Byte 6 (D3), lấy 8 bit thấp: (DIR + CMD + D0 + D1 + D2 + D3) & 0xFF.">
+            <div class="byte-idx">Byte 7</div>
+            <div class="byte-val">CHK</div>
+            <div class="byte-role">Sum(B1..6)</div>
+          </div>
+          <div class="byte-box b-tail" data-info="Byte 8 — Tail: Cố định 0xAF. Đánh dấu kết thúc khung 9 byte.">
+            <div class="byte-idx">Byte 8</div>
+            <div class="byte-val">0xAF</div>
+            <div class="byte-role">Tail</div>
+          </div>
+        </div>
+        <div class="frame-detail-banner" id="frameDetailBanner">
+          <strong>Byte 0 — Header:</strong> Cố định <code>0xA0</code>. Đánh dấu điểm bắt đầu khung 9 byte.
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Trường</th>
+                <th>Vị trí</th>
+                <th>Giá trị / Quy ước</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>Header</code></td>
+                <td><code>Byte 0</code></td>
+                <td>Cố định <code>0xA0</code></td>
+              </tr>
+              <tr>
+                <td><code>DIR</code></td>
+                <td><code>Byte 1</code></td>
+                <td><code>0x01</code> = Main MCU → ESP32 &nbsp;|&nbsp; <code>0x02</code> = ESP32 → Main MCU</td>
+              </tr>
+              <tr>
+                <td><code>CMD</code></td>
+                <td><code>Byte 2</code></td>
+                <td>Mã lệnh / Mã nhóm dữ liệu (chi tiết ở <a href="#sec-3">Mục 3</a> &amp; <a href="#sec-4">Mục 4</a>)</td>
+              </tr>
+              <tr>
+                <td><code>D0..D3</code></td>
+                <td><code>Byte 3..6</code></td>
+                <td>4 byte dữ liệu payload (byte không dùng điền <code>0x00</code>)</td>
+              </tr>
+              <tr>
+                <td><code>CHK</code></td>
+                <td><code>Byte 7</code></td>
+                <td>Tổng cộng dồn 6 byte từ <code>DIR</code> đến <code>D3</code>, lấy 8 bit thấp: <code>(DIR + CMD + D0 + D1 + D2 + D3) &amp; 0xFF</code></td>
+              </tr>
+              <tr>
+                <td><code>Tail</code></td>
+                <td><code>Byte 8</code></td>
+                <td>Cố định <code>0xAF</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Hàm tính Checksum &amp; Quy tắc Parser Resync (C chuẩn cho cả 2 bên)</h3>
+        <div class="code-block">
+          <div class="code-header">
+            <span>uart_checksum.h — C99 chuẩn cho cả ESP32 và Main MCU</span>
+            <button class="copy-code-btn" type="button" data-copy-target="cCodeChecksum">📋 Copy C</button>
+          </div>
+          <pre id="cCodeChecksum"><span class="c-pp">#define</span> UART_FRAME_LEN   <span class="c-num">9</span>
+<span class="c-pp">#define</span> UART_HDR_BYTE    <span class="c-num">0xA0</span>
+<span class="c-pp">#define</span> UART_TAIL_BYTE   <span class="c-num">0xAF</span>
+<span class="c-pp">#define</span> UART_DIR_MCU2ESP <span class="c-num">0x01</span>
+<span class="c-pp">#define</span> UART_DIR_ESP2MCU <span class="c-num">0x02</span>
+
+<span class="c-kw">static inline</span> <span class="c-ty">uint8_t</span> <span class="c-fn">uart_calc_chk</span>(<span class="c-kw">const</span> <span class="c-ty">uint8_t</span> f[UART_FRAME_LEN]) {
+    <span class="c-ty">uint16_t</span> sum = (<span class="c-ty">uint16_t</span>)f[<span class="c-num">1</span>] + f[<span class="c-num">2</span>] + f[<span class="c-num">3</span>] + f[<span class="c-num">4</span>] + f[<span class="c-num">5</span>] + f[<span class="c-num">6</span>];
+    <span class="c-kw">return</span> (<span class="c-ty">uint8_t</span>)(sum &amp; <span class="c-num">0xFF</span>);
+}</pre>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">🔄 Quy tắc bắt khung &amp; tự phục hồi khi nhiễu (Resync)</div>
+          <ol style="margin-bottom:0;">
+            <li>Đọc dữ liệu vào Ring-Buffer (<strong>không blocking trong ISR</strong>).</li>
+            <li>Khi trong buffer có ít nhất 9 byte: kiểm tra <code>buf[0] == 0xA0</code>. Nếu khác <code>0xA0</code>, bỏ <strong>1 byte</strong> đầu và lặp lại.</li>
+            <li>Khi <code>buf[0] == 0xA0</code> và đủ 9 byte, kiểm tra đồng thời <strong>4 điều kiện</strong>:
+              <ul style="margin-top:4px;margin-bottom:4px;">
+                <li><code>buf[1]</code> đúng chiều <code>DIR</code> mong đợi (<code>0x01</code> trên ESP32; <code>0x02</code> trên Main MCU).</li>
+                <li><code>buf[2]</code> (<code>CMD</code>) thuộc tập lệnh hợp lệ của chiều đó (<code>{0x11, 0x13, 0x14, 0x15, 0x16, 0x17, 0x21}</code> trên ESP32; <code>{0x12, 0x22}</code> trên Main MCU).</li>
+                <li><code>buf[8] == 0xAF</code>.</li>
+                <li><code>buf[7] == uart_calc_chk(buf)</code>.</li>
+              </ul>
+            </li>
+            <li>Nếu <strong>đạt cả 4 điều kiện</strong> → chấp nhận khung và dịch con trỏ đọc đi <strong>9 byte</strong>. Nếu <strong>sai bất kỳ điều kiện nào</strong> → chỉ bỏ <strong>1 byte</strong> (<code>0xA0</code> giả) để trượt resync tìm khung hợp lệ kế tiếp.</li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           MỤC 3: TẬP LỆNH CHIỀU ESP32 -> MAIN MCU (DIR = 0x02)
+           ===================================================================== -->
+      <section class="doc-section" id="sec-3">
+        <h2>
+          <span class="sec-num">3</span>
+          Tập Lệnh Chiều ESP32 → Main MCU
+          <span class="badge badge-esp2mcu">DIR = 0x02</span>
+        </h2>
+
+        <h3 id="sec-3-1">3.1. Lệnh <code>0x12</code> — Điều Khiển &amp; Cài Đặt Chức Năng (<code>Control</code>)</h3>
+        <p>ESP32 gửi <code>0x12</code> khi người dùng thao tác trên App Smart Life (qua Cloud / LAN / BLE) hoặc khi bộ lịch <code>eco_schedule</code> nội bộ trên ESP32 đến giờ bật/tắt.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><code>D0</code> (Sub-CMD)</th>
+                <th>Chức năng</th>
+                <th><code>D1</code></th>
+                <th><code>D2</code></th>
+                <th><code>D3</code></th>
+                <th>Dải hợp lệ &amp; Quy ước</th>
+                <th>DP Tuya</th>
+                <th>Khung MCU phải phản hồi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>0x01</code></td>
+                <td><strong>Bật/tắt nước nóng</strong></td>
+                <td><code>0x00</code>: OFF<br><code>0x01</code>: ON</td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td>Chỉ nhận <code>0</code> hoặc <code>1</code><br><em>(chịu Safety Override)</em></td>
+                <td><code>DP 101</code><br>(<code>switch_1</code> / <code>switch_hot</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x11</span></td>
+              </tr>
+              <tr>
+                <td><code>0x02</code></td>
+                <td><strong>Bật/tắt nước lạnh</strong></td>
+                <td><code>0x00</code>: OFF<br><code>0x01</code>: ON</td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td>Chỉ nhận <code>0</code> hoặc <code>1</code></td>
+                <td><code>DP 21</code><br>(<code>switch</code> / <code>switch_cold</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x11</span></td>
+              </tr>
+              <tr>
+                <td><code>0x03</code></td>
+                <td><strong>Khóa an toàn trẻ em</strong></td>
+                <td><code>0x00</code>: OFF<br><code>0x01</code>: ON</td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td>Chỉ nhận <code>0</code> hoặc <code>1</code></td>
+                <td><code>DP 15</code><br>(<code>child_lock</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x11</span></td>
+              </tr>
+              <tr>
+                <td><code>0x04</code></td>
+                <td><strong>Sục rửa màng RO</strong></td>
+                <td><code>0x00</code>: OFF<br><code>0x01</code>: ON</td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td>Chỉ nhận <code>0</code> hoặc <code>1</code></td>
+                <td><code>DP 30</code><br>(<code>auto_clean</code> / <code>wash</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x11</span></td>
+              </tr>
+              <tr>
+                <td><code>0x05</code></td>
+                <td><strong>Cài mức nhiệt nóng nhanh</strong></td>
+                <td><code>0x01..0x04</code><br><em>(Cấp 1–4)</em></td>
+                <td><code>40..95</code><br><em>(<code>0x28..0x5F</code>)</em></td>
+                <td><code>0x00</code></td>
+                <td><code>40 &lt;= D2 &lt;= 95</code> và <strong><code>D2 % 5 == 0</code></strong> (<code>°C</code>)<br>Mặc định: <code>45 / 55 / 75 / 95 °C</code></td>
+                <td><code>DP 105–108</code><br>(<code>temp_level_1..4</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x13</span></td>
+              </tr>
+              <tr>
+                <td><code>0x06</code></td>
+                <td><strong>Cài cấp công suất pH</strong></td>
+                <td><code>0x01..0x06</code><br><em>(Level 1–6)</em></td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td><code>1 &lt;= D1 &lt;= 6</code> <em>(mặc định: <strong>4</strong>)</em></td>
+                <td><code>DP 102</code><br>(<code>ph_power_level</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x11</span></td>
+              </tr>
+              <tr>
+                <td><code>0x07</code></td>
+                <td><strong>Reset tuổi thọ lõi lọc</strong></td>
+                <td><code>0x01..0x04</code><br><em>(Lõi 1–4)</em></td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td><code>1</code>: Sơ cấp, <code>2</code>: RO, <code>3</code>: Chức năng, <code>4</code>: Tạo khoáng<br><em>(ESP32 ánh xạ <code>DP 19→1, 17→2, 18→3, 20→4</code>)</em></td>
+                <td><code>DP 19, 17, 18, 20</code><br>(<code>pp/ro/cto/cbpa_filter_reset</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x16</span></td>
+              </tr>
+              <tr>
+                <td><code>0x08</code></td>
+                <td><strong>Cài mức lưu lượng nóng nhanh</strong></td>
+                <td><code>0x01..0x04</code><br><em>(Cấp 1–4)</em></td>
+                <td><code>15..100</code><br><em>(<code>0x0F..0x64</code>)</em></td>
+                <td><code>0x00</code></td>
+                <td>Mã hóa <strong><code>× 10 mL</code></strong> (<code>D2 = mL / 10</code>)<br><code>15 &lt;= D2 &lt;= 100</code> và <strong><code>D2 % 5 == 0</code></strong> (<code>150–1000 mL</code>, bước <code>50 mL</code>)<br>Mặc định: <code>150 / 250 / 500 / 1000 mL</code></td>
+                <td><code>DP 109–112</code><br>(<code>volume_level_1..4</code>)</td>
+                <td><span class="badge badge-mcu2esp">0x15</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-3-2">3.2. Lệnh <code>0x22</code> — Đồng Bộ Khởi Tạo &amp; Xác Nhận Reset Wi-Fi (<code>Query / ACK</code>)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><code>D0</code></th>
+                <th>Ý nghĩa</th>
+                <th><code>D1..D3</code></th>
+                <th>Hành động bắt buộc của Main MCU</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>0x00</code></td>
+                <td><strong>Hỏi đồng bộ toàn bộ 6 nhóm trạng thái</strong><br><em>(ESP32 gửi 1 lần khi boot / vừa kết nối Cloud)</em></td>
+                <td><code>0x00 0x00 0x00</code></td>
+                <td>Main MCU trả lần lượt đủ <strong>6 khung 9 byte</strong>: <code>0x11</code>, <code>0x13</code>, <code>0x14</code>, <code>0x15</code>, <code>0x16</code>, <code>0x17</code>.</td>
+              </tr>
+              <tr>
+                <td><code>0x21</code></td>
+                <td><strong>ACK xác nhận đã nhận lệnh Reset Wi-Fi <code>0x21</code></strong></td>
+                <td><code>0x00 0x00 0x00</code></td>
+                <td>Main MCU dừng gửi lặp lại lệnh <code>0x21</code> (nếu có) và xác nhận ESP32 đã vào chế độ ghép nối.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout callout-note">
+          <div class="callout-title">ℹ️ Lưu ý quan trọng</div>
+          Giao thức <strong>không dùng Heartbeat định kỳ</strong>. Đường truyền UART ở trạng thái nghỉ khi không có thao tác điều khiển hoặc thay đổi dữ liệu.
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           MỤC 4: TẬP LỆNH CHIỀU MAIN MCU -> ESP32 (DIR = 0x01)
+           ===================================================================== -->
+      <section class="doc-section" id="sec-4">
+        <h2>
+          <span class="sec-num">4</span>
+          Tập Lệnh Chiều Main MCU → ESP32
+          <span class="badge badge-mcu2esp">DIR = 0x01</span>
+        </h2>
+
+        <h3 id="sec-4-1">4.1. Bảng Tổng Quan 6 Nhóm Trạng Thái &amp; Lệnh Reset Wi-Fi</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Mã <code>CMD</code></th>
+                <th>Nhóm dữ liệu &amp; Tần suất phát</th>
+                <th><code>D0</code></th>
+                <th><code>D1</code></th>
+                <th><code>D2</code></th>
+                <th><code>D3</code></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge badge-mcu2esp">0x11</span></td>
+                <td><strong>Nhóm 1: Trạng thái, Cấp pH &amp; Lỗi</strong><br><em>(Gửi TỨC THỜI khi đổi công tắc / đổi pH / Safety Override / có lỗi / trả lời <code>0x12</code>, <code>0x22</code>)</em></td>
+                <td><strong><code>FLAGS</code></strong><br><em>(Bitmask 8-bit, xem <a href="#sec-4-2">mục 4.2</a>)</em></td>
+                <td><strong><code>ph_power_level</code></strong><br>(<code>1..6</code>, mặc định <code>4</code>)</td>
+                <td><strong><code>fault</code> High Byte</strong><br><em>(16-bit BE, xem <a href="#sec-4-3">mục 4.3</a>)</em></td>
+                <td><strong><code>fault</code> Low Byte</strong><br><em>(<code>Bit 0..7</code>)</em></td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-mcu2esp">0x13</span></td>
+                <td><strong>Nhóm 2: Cài đặt 4 mức nhiệt nóng nhanh</strong><br><em>(Chỉ gửi khi đổi cài đặt hoặc trả lời <code>0x12 D0=0x05</code>, <code>0x22</code>)</em></td>
+                <td><code>temp_level_1</code><br>(<code>40–95</code>, mặc định <code>45</code>)</td>
+                <td><code>temp_level_2</code><br>(<code>40–95</code>, mặc định <code>55</code>)</td>
+                <td><code>temp_level_3</code><br>(<code>40–95</code>, mặc định <code>75</code>)</td>
+                <td><code>temp_level_4</code><br>(<code>40–95</code>, mặc định <code>95</code>)</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-mcu2esp">0x14</span></td>
+                <td><strong>Nhóm 3: Chất lượng nước TDS</strong><br><em>(Chỉ gửi khi đang lọc — khuyến nghị <code>1–2s/lần</code> hoặc trả lời <code>0x22</code>)</em></td>
+                <td><code>tds_in</code> High Byte<br><em>(0–2000 ppm)</em></td>
+                <td><code>tds_in</code> Low Byte</td>
+                <td><code>tds_out</code> High Byte<br><em>(0–1000 ppm)</em></td>
+                <td><code>tds_out</code> Low Byte</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-mcu2esp">0x15</span></td>
+                <td><strong>Nhóm 4: Cài đặt 4 mức lưu lượng nóng nhanh</strong><br><em>(Chỉ gửi khi đổi cài đặt hoặc trả lời <code>0x12 D0=0x08</code>, <code>0x22</code>)</em></td>
+                <td><code>vol_level_1</code><br>(<code>15–100</code> × 10 mL, mặc định <code>15</code>)</td>
+                <td><code>vol_level_2</code><br>(<code>15–100</code> × 10 mL, mặc định <code>25</code>)</td>
+                <td><code>vol_level_3</code><br>(<code>15–100</code> × 10 mL, mặc định <code>50</code>)</td>
+                <td><code>vol_level_4</code><br>(<code>15–100</code> × 10 mL, mặc định <code>100</code>)</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-mcu2esp">0x16</span></td>
+                <td><strong>Nhóm 5: Tuổi thọ 4 tầng lõi lọc</strong><br><em>(Gửi khi giảm <code>&gt;= 1%</code>, sau lệnh reset <code>0x12 D0=0x07</code>, hoặc trả lời <code>0x22</code>)</em></td>
+                <td><code>filter_life_1</code><br>Sơ cấp (<code>0–100%</code>)</td>
+                <td><code>filter_life_2</code><br>RO (<code>0–100%</code>)</td>
+                <td><code>filter_life_3</code><br>Chức năng (<code>0–100%</code>)</td>
+                <td><code>filter_life_4</code><br>Tạo khoáng (<code>0–100%</code>)</td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-mcu2esp">0x17</span></td>
+                <td><strong>Nhóm 6: Tổng lượng nước tích lũy</strong><br><em>(Gửi khi tăng <code>&gt;= 1 L</code> hoặc trả lời <code>0x22</code>)</em></td>
+                <td><code>water_total</code> High Byte<br><em>(0–65535 L)</em></td>
+                <td><code>water_total</code> Low Byte</td>
+                <td><code>0x00</code><br><em>(dự phòng)</em></td>
+                <td><code>0x00</code><br><em>(dự phòng)</em></td>
+              </tr>
+              <tr>
+                <td><span class="badge badge-warn">0x21</span></td>
+                <td><strong>Yêu cầu Reset Wi-Fi</strong><br><em>(Khi nhấn giữ nút cứng Wi-Fi 5s trên mặt máy)</em></td>
+                <td><code>0x00</code>: BLE Pairing<br><code>0x01</code>: AP Mode</td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+                <td><code>0x00</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-4-2">4.2. Chi Tiết Byte <code>FLAGS</code> (<code>0x11</code> — <code>D0</code>)</h3>
+        <div class="bitfield-grid">
+          <div class="bit-cell"><div class="bit-num">Bit 7</div><div class="bit-name">0 (Rsv)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 6</div><div class="bit-name">0 (Rsv)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 5</div><div class="bit-name">0 (Rsv)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 4</div><div class="bit-name">0 (Rsv)</div></div>
+          <div class="bit-cell used"><div class="bit-num">Bit 3 · 0x08</div><div class="bit-name">wash</div></div>
+          <div class="bit-cell used"><div class="bit-num">Bit 2 · 0x04</div><div class="bit-name">child_lock</div></div>
+          <div class="bit-cell used"><div class="bit-num">Bit 1 · 0x02</div><div class="bit-name">switch_cold</div></div>
+          <div class="bit-cell used"><div class="bit-num">Bit 0 · 0x01</div><div class="bit-name">switch_hot</div></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bit</th>
+                <th>Mặt nạ (Mask)</th>
+                <th>Ý nghĩa</th>
+                <th>DP Tuya</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>Bit 0</code></td><td><code>0x01</code></td><td><code>switch_hot</code> (<code>0</code>: OFF, <code>1</code>: ON)</td><td><code>DP 101</code> (<code>switch_1</code>)</td></tr>
+              <tr><td><code>Bit 1</code></td><td><code>0x02</code></td><td><code>switch_cold</code> (<code>0</code>: OFF, <code>1</code>: ON)</td><td><code>DP 21</code> (<code>switch</code>)</td></tr>
+              <tr><td><code>Bit 2</code></td><td><code>0x04</code></td><td><code>child_lock</code> (<code>0</code>: OFF, <code>1</code>: ON)</td><td><code>DP 15</code> (<code>child_lock</code>)</td></tr>
+              <tr><td><code>Bit 3</code></td><td><code>0x08</code></td><td><code>wash</code> (<code>0</code>: OFF, <code>1</code>: Đang sục rửa RO)</td><td><code>DP 30</code> (<code>auto_clean</code>)</td></tr>
+              <tr><td><code>Bit 4..7</code></td><td><code>0xF0</code></td><td>Dự phòng (Main MCU luôn điền <code>0</code>)</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-4-3">4.3. Chi Tiết Bitmap Lỗi <code>fault</code> 16-bit (<code>0x11</code> — <code>D2</code> High Byte, <code>D3</code> Low Byte)</h3>
+        <p>Giá trị 16-bit được giải mã bằng <code>fault = ((uint16_t)D2 &lt;&lt; 8) | D3</code>. Mỗi bit là một cờ độc lập (<code>1</code> = đang lỗi, <code>0</code> = bình thường), cho phép báo đồng thời nhiều lỗi không ghi đè nhau:</p>
+
+        <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:4px;">High Byte (<code>D2</code> — Bit 15..8):</div>
+        <div class="bitfield-grid">
+          <div class="bit-cell"><div class="bit-num">Bit 15</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 14</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 13</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 12</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 11</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 10</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell"><div class="bit-num">Bit 9</div><div class="bit-name">Rsv (0)</div></div>
+          <div class="bit-cell fault-esp"><div class="bit-num">Bit 8 · ESP</div><div class="bit-name">mcu_comm_lost</div></div>
+        </div>
+        <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:4px;">Low Byte (<code>D3</code> — Bit 7..0 — Main MCU đặt cờ):</div>
+        <div class="bitfield-grid">
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 7</div><div class="bit-name">E7 open</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 6</div><div class="bit-name">E6 short</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 5</div><div class="bit-name">E5 overheat</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 4</div><div class="bit-name">E4 no_heat</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 3</div><div class="bit-name">E3 temp_sns</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 2</div><div class="bit-name">E2 low_flow</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 1</div><div class="bit-name">E1 overflow</div></div>
+          <div class="bit-cell fault-mcu"><div class="bit-num">Bit 0</div><div class="bit-name">E0 comm</div></div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Bit</th>
+                <th>Giá trị Hex</th>
+                <th>Mã lỗi (<code>DP 23</code>)</th>
+                <th>Mô tả</th>
+                <th>Bên chịu trách nhiệm đặt cờ</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td><code>Bit 0</code></td><td><code>0x0001</code></td><td><code>e0_board_comm</code></td><td><strong>E0:</strong> Lỗi kết nối giữa 2 board</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 1</code></td><td><code>0x0002</code></td><td><code>e1_water_overflow</code></td><td><strong>E1:</strong> Lỗi tràn nước (nước tràn qua 2 phím cảm ứng cùng lúc)</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 2</code></td><td><code>0x0004</code></td><td><code>e2_low_flow</code></td><td><strong>E2:</strong> Lỗi nước yếu (lưu lượng nước <code>&lt;= 350 ml</code>)</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 3</code></td><td><code>0x0008</code></td><td><code>e3_temp_sensor</code></td><td><strong>E3:</strong> Lỗi cảm biến nhiệt độ đầu vào/ra</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 4</code></td><td><code>0x0010</code></td><td><code>e4_no_heating</code></td><td><strong>E4:</strong> Lỗi không làm nóng</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 5</code></td><td><code>0x0020</code></td><td><code>e5_overheat_steam</code></td><td><strong>E5:</strong> Lỗi quá nhiệt, phì hơi</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 6</code></td><td><code>0x0040</code></td><td><code>e6_electro_short</code></td><td><strong>E6:</strong> Lỗi ngắn mạch bộ điện phân</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr><td><code>Bit 7</code></td><td><code>0x0080</code></td><td><code>e7_electro_open</code></td><td><strong>E7:</strong> Lỗi hở mạch bộ điện phân</td><td><span class="badge badge-mcu2esp">Main MCU</span></td></tr>
+              <tr>
+                <td><code>Bit 8</code></td>
+                <td><code>0x0100</code></td>
+                <td><code>mcu_comm_lost</code></td>
+                <td>Mất giao tiếp UART với Main MCU <em>(Main MCU luôn gửi <code>0</code>; ESP32 tự bật khi Retry <code>0x12</code>/<code>0x22</code> thất bại 3 lần và tự xóa khi nhận lại khung hợp lệ)</em></td>
+                <td><span class="badge badge-warn">ESP32 tự tổng hợp</span></td>
+              </tr>
+              <tr><td><code>Bit 9..15</code></td><td><code>0x0200..0x8000</code></td><td><em>(Dự phòng)</em></td><td>Dành sẵn cho mở rộng lỗi phần cứng sau này (mặc định <code>0</code>)</td><td>Main MCU</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 id="sec-4-4">4.4. Quy Ước Mã Hóa Giá Trị Đặc Biệt</h3>
+        <ul>
+          <li><strong>4 mức nhiệt nóng nhanh (<code>0x13</code> &amp; <code>0x12 D0=0x05</code>):</strong> Đơn vị <code>°C</code> nguyên trực tiếp (<code>40..95</code>, bước <code>5</code>). Giá trị ngoài <code>[40, 95]</code> hoặc không chia hết <code>5</code> bị coi là không hợp lệ.</li>
+          <li><strong>4 mức lưu lượng nóng nhanh (<code>0x15</code> &amp; <code>0x12 D0=0x08</code>):</strong> Quy đổi <strong><code>val_uart = mL / 10</code></strong> (<code>15..100</code>, bước <code>5</code>, tương ứng <code>150..1000 mL</code>, bước <code>50 mL</code>). Ví dụ: <code>150 mL = 15 (0x0F)</code>, <code>250 mL = 25 (0x19)</code>, <code>500 mL = 50 (0x32)</code>, <code>1000 mL = 100 (0x64)</code>. Giá trị ngoài <code>[15, 100]</code> hoặc không chia hết <code>5</code> bị coi là không hợp lệ.</li>
+          <li><strong>Tổng lượng nước (<code>0x17</code>):</strong> <code>water_total = ((uint16_t)D0 &lt;&lt; 8) | D1</code> (Lít, <code>0..65535 L</code>). Khi đạt <code>65535 L</code> giữ bão hòa (<code>65535</code>), <strong>không tràn vòng về <code>0</code></strong>.</li>
+        </ul>
+      </section>
+
+      <!-- =====================================================================
+           MỤC 5: QUY TẮC VẬN HÀNH, TIMING & XỬ LÝ LỖI
+           ===================================================================== -->
+      <section class="doc-section" id="sec-5">
+        <h2><span class="sec-num">5</span> Quy Tắc Vận Hành, Timing &amp; Xử Lý Lỗi</h2>
+
+        <h3 id="sec-5-1">5.1. Luồng Đồng Bộ Khi Khởi Động / ESP32 Online (<code>0x22 D0=0x00</code>)</h3>
+        <div class="seq-card">
+          <svg viewBox="0 0 760 285" width="760" height="285" role="img" aria-label="Sơ đồ luồng đồng bộ khởi động 6 nhóm">
+            <defs>
+              <marker id="arr-esp" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="var(--accent)"/>
+              </marker>
+              <marker id="arr-mcu" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L8,3 z" fill="var(--emerald)"/>
+              </marker>
+            </defs>
+            <rect x="40" y="12" width="150" height="34" rx="7" class="svg-box-esp"/>
+            <text x="115" y="34" text-anchor="middle" class="svg-txt">ESP32 (IoT)</text>
+            <rect x="520" y="12" width="170" height="34" rx="7" class="svg-box-mcu"/>
+            <text x="605" y="34" text-anchor="middle" class="svg-txt">Main MCU</text>
+
+            <line x1="115" y1="46" x2="115" y2="274" class="svg-line"/>
+            <line x1="605" y1="46" x2="605" y2="274" class="svg-line"/>
+
+            <line x1="120" y1="74" x2="596" y2="74" class="svg-arr-esp" marker-end="url(#arr-esp)"/>
+            <text x="360" y="67" text-anchor="middle" class="svg-mono">0x22 (D0=0x00) — Query All 6 Groups</text>
+
+            <line x1="600" y1="108" x2="124" y2="108" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="101" text-anchor="middle" class="svg-mono">0x11 (FLAGS, ph_power_level, fault)</text>
+
+            <line x1="600" y1="140" x2="124" y2="140" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="133" text-anchor="middle" class="svg-mono">0x13 (temp_level_1..4)</text>
+
+            <line x1="600" y1="172" x2="124" y2="172" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="165" text-anchor="middle" class="svg-mono">0x14 (tds_in, tds_out)</text>
+
+            <line x1="600" y1="204" x2="124" y2="204" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="197" text-anchor="middle" class="svg-mono">0x15 (vol_level_1..4)</text>
+
+            <line x1="600" y1="236" x2="124" y2="236" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="229" text-anchor="middle" class="svg-mono">0x16 (filter_life_1..4)</text>
+
+            <line x1="600" y1="268" x2="124" y2="268" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="261" text-anchor="middle" class="svg-mono">0x17 (water_total)</text>
+
+            <rect x="620" y="104" width="132" height="58" rx="6" class="svg-note"/>
+            <text x="686" y="124" text-anchor="middle" class="svg-muted">Khuyến nghị giãn</text>
+            <text x="686" y="142" text-anchor="middle" class="svg-mono">50 – 100 ms</text>
+            <text x="686" y="156" text-anchor="middle" class="svg-muted">giữa mỗi khung</text>
+          </svg>
+        </div>
+
+        <h3 id="sec-5-2">5.2. Luồng Điều Khiển Confirm-State, Safety Override &amp; Retry (<code>0x12</code>)</h3>
+        <div class="seq-card">
+          <svg viewBox="0 0 760 275" width="760" height="275" role="img" aria-label="Sơ đồ luồng Confirm-State, Safety Override và Retry">
+            <rect x="40" y="12" width="150" height="34" rx="7" class="svg-box-esp"/>
+            <text x="115" y="34" text-anchor="middle" class="svg-txt">ESP32 (IoT)</text>
+            <rect x="520" y="12" width="170" height="34" rx="7" class="svg-box-mcu"/>
+            <text x="605" y="34" text-anchor="middle" class="svg-txt">Main MCU</text>
+
+            <line x1="115" y1="46" x2="115" y2="265" class="svg-line"/>
+            <line x1="605" y1="46" x2="605" y2="265" class="svg-line"/>
+
+            <line x1="120" y1="74" x2="596" y2="74" class="svg-arr-esp" marker-end="url(#arr-esp)"/>
+            <text x="360" y="67" text-anchor="middle" class="svg-mono">0x12 (VD: bật nước nóng D0=0x01, D1=0x01)</text>
+
+            <rect x="425" y="88" width="320" height="62" rx="7" class="svg-note"/>
+            <text x="438" y="106" class="svg-txt" style="font-size:11.5px;">Kiểm tra an toàn &amp; dải tham số trên Main MCU:</text>
+            <text x="438" y="124" class="svg-muted">• OK: Thực thi &amp; cập nhật trạng thái mới</text>
+            <text x="438" y="141" class="svg-muted">• LỖI (E0–E5 hoặc sai Min/Max/Step): TỪ CHỐI, giữ trạng thái cũ</text>
+
+            <line x1="600" y1="176" x2="124" y2="176" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="360" y="169" text-anchor="middle" class="svg-mono">Khung xác nhận thật (0x11 / 0x13 / 0x15 / 0x16) [&lt; 200 ms]</text>
+
+            <rect x="20" y="192" width="490" height="70" rx="7" class="svg-warn"/>
+            <text x="32" y="211" class="svg-txt" style="font-size:11.5px;">Xử lý trên ESP32:</text>
+            <text x="32" y="229" class="svg-muted">• Nhận khung xác nhận → Đẩy ngay trạng thái THẬT lên App (&lt; 500 ms).</text>
+            <text x="32" y="246" class="svg-muted">• Quá 500 ms im lặng → Retry tối đa 3 lần → Hết 3 lần: Fail-Fast, trả UI về Shadow cũ + bật Bit 8.</text>
+          </svg>
+        </div>
+
+        <h3 id="sec-5-3">5.3. Luồng Reset Wi-Fi Từ Phím Cứng Mặt Máy (<code>0x21</code> ↔ <code>0x22 D0=0x21</code>)</h3>
+        <div class="seq-card">
+          <svg viewBox="0 0 760 155" width="760" height="155" role="img" aria-label="Sơ đồ luồng Reset Wi-Fi từ nút cứng">
+            <rect x="40" y="12" width="150" height="34" rx="7" class="svg-box-esp"/>
+            <text x="115" y="34" text-anchor="middle" class="svg-txt">ESP32 (IoT)</text>
+            <rect x="490" y="12" width="220" height="34" rx="7" class="svg-box-mcu"/>
+            <text x="600" y="34" text-anchor="middle" class="svg-txt">Main MCU (Giữ nút Wi-Fi 5s)</text>
+
+            <line x1="115" y1="46" x2="115" y2="145" class="svg-line"/>
+            <line x1="600" y1="46" x2="600" y2="145" class="svg-line"/>
+
+            <line x1="595" y1="76" x2="124" y2="76" class="svg-arr-mcu" marker-end="url(#arr-mcu)"/>
+            <text x="358" y="69" text-anchor="middle" class="svg-mono">0x21 (D0=0x00 BLE hoặc D0=0x01 AP)</text>
+
+            <line x1="120" y1="110" x2="591" y2="110" class="svg-arr-esp" marker-end="url(#arr-esp)"/>
+            <text x="358" y="103" text-anchor="middle" class="svg-mono">0x22 (D0=0x21) — ACK Reset Wi-Fi</text>
+
+            <text x="115" y="136" text-anchor="middle" class="svg-muted">(Xóa Wi-Fi cũ, nháy LED GPIO2)</text>
+            <text x="580" y="136" text-anchor="middle" class="svg-muted">(Nếu chưa thấy ACK: lặp tối đa 3 lần, mỗi 300 ms)</text>
+          </svg>
+        </div>
+
+        <h3 id="sec-5-4">5.4. Bảng Hằng Số Timing &amp; Bộ Đệm Bắt Buộc (Timing Contract)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tham số</th>
+                <th>Giá trị quy định</th>
+                <th>Áp dụng cho</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Thời gian phản hồi tối đa của Main MCU sau khi nhận <code>0x12</code> hoặc <code>0x22</code></td>
+                <td><code>&lt; 200 ms</code></td>
+                <td><span class="badge badge-mcu2esp">Main MCU</span></td>
+              </tr>
+              <tr>
+                <td>Khoảng giãn khuyến nghị giữa 6 khung khi trả lời <code>0x22 (D0=0x00)</code></td>
+                <td><code>50 – 100 ms</code></td>
+                <td><span class="badge badge-mcu2esp">Main MCU</span></td>
+              </tr>
+              <tr>
+                <td>Tần suất tối đa phát chủ động khung <code>0x14 (TDS)</code> khi đang lọc</td>
+                <td><code>1 – 2 giây / khung</code> <em>(ngừng gửi khi dừng lọc)</em></td>
+                <td><span class="badge badge-mcu2esp">Main MCU</span></td>
+              </tr>
+              <tr>
+                <td>Timeout chờ khung xác nhận của lệnh <code>0x12</code></td>
+                <td><code>500 ms</code></td>
+                <td><span class="badge badge-esp2mcu">ESP32</span></td>
+              </tr>
+              <tr>
+                <td>Số lần Retry tối đa cho <code>0x12</code> (và <code>0x22 D0=0x00</code>)</td>
+                <td><code>3 lần</code> <em>(tổng 1 lần đầu + 3 lần retry)</em></td>
+                <td><span class="badge badge-esp2mcu">ESP32</span></td>
+              </tr>
+              <tr>
+                <td>Thời gian ESP32 đẩy trạng thái thật lên App sau khi nhận <code>0x11/0x13/0x15/0x16</code></td>
+                <td><code>&lt; 500 ms</code> <em>(Urgent Bypass)</em></td>
+                <td><span class="badge badge-esp2mcu">ESP32</span></td>
+              </tr>
+              <tr>
+                <td>Bộ đệm nhận UART2 trên ESP32</td>
+                <td><strong>HW FIFO <code>2048 B</code> + Ring-Buffer tĩnh <code>512 B</code></strong></td>
+                <td><span class="badge badge-esp2mcu">ESP32</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           MỤC 6: BỘ VECTOR KIỂM THỬ CHUẨN (GOLDEN TEST VECTORS)
+           ===================================================================== -->
+      <section class="doc-section" id="sec-6">
+        <h2><span class="sec-num">6</span> Bộ Vector Kiểm Thử Chuẩn (Golden Test Vectors)</h2>
+        <p>Cả đội <strong>ESP32</strong> và đội <strong>Main MCU</strong> dùng trực tiếp bảng dưới đây để kiểm thử Bit-by-Bit qua công cụ Serial (Hercules / RealTerm / PC Simulator). Bấm <strong>Copy</strong> để chép chuỗi Hex hoặc bấm <strong>Giải mã</strong> để nạp thẳng vào công cụ kiểm tra bên dưới.</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Kịch bản kiểm thử</th>
+                <th>Chiều</th>
+                <th>Chuỗi 9 Byte Hex Chuẩn</th>
+              </tr>
+            </thead>
+            <tbody id="goldenVectorsBody">
+              <tr>
+                <td><code>1</code></td>
+                <td>Bật nước nóng (<code>switch_hot = ON</code>)</td>
+                <td><span class="badge badge-esp2mcu">ESP → MCU</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 02 12 01 01 00 00 16 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 02 12 01 01 00 00 16 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 02 12 01 01 00 00 16 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>2</code></td>
+                <td>Cài mức nhiệt nóng nhanh <strong>Cấp 3 = <code>75°C</code></strong></td>
+                <td><span class="badge badge-esp2mcu">ESP → MCU</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 02 12 05 03 4B 00 67 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 02 12 05 03 4B 00 67 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 02 12 05 03 4B 00 67 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>3</code></td>
+                <td>Cài mức lưu lượng nóng nhanh <strong>Cấp 2 = <code>250 mL</code></strong> (<code>25 × 10 mL</code>)</td>
+                <td><span class="badge badge-esp2mcu">ESP → MCU</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 02 12 08 02 19 00 37 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 02 12 08 02 19 00 37 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 02 12 08 02 19 00 37 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>4</code></td>
+                <td>Cài cấp công suất pH = <strong>Level <code>5</code></strong></td>
+                <td><span class="badge badge-esp2mcu">ESP → MCU</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 02 12 06 05 00 00 1F AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 02 12 06 05 00 00 1F AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 02 12 06 05 00 00 1F AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>5</code></td>
+                <td>Reset tuổi thọ <strong>Lõi 2 (RO)</strong></td>
+                <td><span class="badge badge-esp2mcu">ESP → MCU</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 02 12 07 02 00 00 1D AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 02 12 07 02 00 00 1D AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 02 12 07 02 00 00 1D AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>6</code></td>
+                <td>Hỏi đồng bộ toàn bộ 6 nhóm (<code>Query All</code>)</td>
+                <td><span class="badge badge-esp2mcu">ESP → MCU</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 02 22 00 00 00 00 24 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 02 22 00 00 00 00 24 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 02 22 00 00 00 00 24 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>7</code></td>
+                <td>Safety Override từ chối bật nóng do lỗi nước yếu <code>Bit 2 / E2</code> (<code>FLAGS=0x00</code>, <code>pH=4</code>, <code>fault=0x0004</code>)</td>
+                <td><span class="badge badge-mcu2esp">MCU → ESP</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 01 11 00 04 00 04 1A AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 01 11 00 04 00 04 1A AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 01 11 00 04 00 04 1A AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>8</code></td>
+                <td>Báo 4 mức nhiệt mặc định <strong><code>[45, 55, 75, 95 °C]</code></strong></td>
+                <td><span class="badge badge-mcu2esp">MCU → ESP</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 01 13 2D 37 4B 5F 22 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 01 13 2D 37 4B 5F 22 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 01 13 2D 37 4B 5F 22 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>9</code></td>
+                <td>Báo TDS: <code>tds_in = 300 ppm (0x012C)</code>, <code>tds_out = 18 ppm (0x0012)</code></td>
+                <td><span class="badge badge-mcu2esp">MCU → ESP</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 01 14 01 2C 00 12 54 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 01 14 01 2C 00 12 54 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 01 14 01 2C 00 12 54 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>10</code></td>
+                <td>Báo 4 mức lưu lượng mặc định <strong><code>[150, 250, 500, 1000 mL]</code></strong></td>
+                <td><span class="badge badge-mcu2esp">MCU → ESP</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 01 15 0F 19 32 64 D4 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 01 15 0F 19 32 64 D4 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 01 15 0F 19 32 64 D4 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>11</code></td>
+                <td>Báo 4 tầng lõi lọc: <strong><code>[90%, 100%, 85%, 70%]</code></strong></td>
+                <td><span class="badge badge-mcu2esp">MCU → ESP</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 01 16 5A 64 55 46 70 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 01 16 5A 64 55 46 70 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 01 16 5A 64 55 46 70 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>12</code></td>
+                <td>Báo tổng nước lọc: <strong><code>water_total = 125 L (0x007D)</code></strong></td>
+                <td><span class="badge badge-mcu2esp">MCU → ESP</span></td>
+                <td><div class="hex-cell"><span class="hex-str">A0 01 17 00 7D 00 00 95 AF</span><button class="btn btn-sm" type="button" data-copy-hex="A0 01 17 00 7D 00 00 95 AF">Copy</button><button class="btn btn-sm" type="button" data-decode-hex="A0 01 17 00 7D 00 00 95 AF">Giải mã</button></div></td>
+              </tr>
+              <tr>
+                <td><code>13</code></td>
+                <td>Yêu cầu Reset Wi-Fi (BLE Pairing) &amp; ACK phản hồi</td>
+                <td><span class="badge badge-both">MCU ↔ ESP</span></td>
+                <td>
+                  <div class="hex-cell" style="margin-bottom:5px;">
+                    <span style="font-size:11.5px;font-weight:700;min-width:34px;">MCU:</span>
+                    <span class="hex-str">A0 01 21 00 00 00 00 22 AF</span>
+                    <button class="btn btn-sm" type="button" data-copy-hex="A0 01 21 00 00 00 00 22 AF">Copy</button>
+                    <button class="btn btn-sm" type="button" data-decode-hex="A0 01 21 00 00 00 00 22 AF">Giải mã</button>
+                  </div>
+                  <div class="hex-cell">
+                    <span style="font-size:11.5px;font-weight:700;min-width:34px;">ESP:</span>
+                    <span class="hex-str">A0 02 22 21 00 00 00 45 AF</span>
+                    <button class="btn btn-sm" type="button" data-copy-hex="A0 02 22 21 00 00 00 45 AF">Copy</button>
+                    <button class="btn btn-sm" type="button" data-decode-hex="A0 02 22 21 00 00 00 45 AF">Giải mã</button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Công cụ tương tác hỗ trợ Dev Main MCU kiểm tra trực tiếp trên trình duyệt -->
+        <div class="tool-panel" id="tool-tester">
+          <div style="font-weight:700;font-size:15px;margin-bottom:10px;">🧪 Công Cụ Kiểm Tra &amp; Tạo Khung 9 Byte (Offline)</div>
+          <div class="tool-tabs">
+            <button class="tab-btn active" type="button" data-tab="pane-decode">🔍 Giải mã &amp; Kiểm tra Hex</button>
+            <button class="tab-btn" type="button" data-tab="pane-build">🛠️ Tạo khung &amp; Tính Checksum</button>
+          </div>
+
+          <!-- Tab 1: Decode -->
+          <div class="tool-pane active" id="pane-decode">
+            <div class="input-row">
+              <input class="text-input" id="decodeInput" type="text" style="flex:1;min-width:250px;" value="A0 01 11 00 04 00 04 1A AF" placeholder="Nhập 9 byte Hex (VD: A0 02 12 01 01 00 00 16 AF)">
+              <button class="btn btn-primary" id="btnDecode" type="button">Kiểm tra &amp; Giải mã</button>
+            </div>
+            <div class="result-box result-ok" id="decodeOutput"></div>
+          </div>
+
+          <!-- Tab 2: Build -->
+          <div class="tool-pane" id="pane-build">
+            <div class="builder-grid">
+              <div class="field-group">
+                <label for="bDir">DIR (Byte 1)</label>
+                <select class="select-input" id="bDir">
+                  <option value="02">0x02 (ESP → MCU)</option>
+                  <option value="01">0x01 (MCU → ESP)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="bCmd">CMD (Byte 2)</label>
+                <select class="select-input" id="bCmd"></select>
+              </div>
+              <div class="field-group">
+                <label for="bD0">D0 (Hex 00..FF)</label>
+                <input class="text-input" id="bD0" type="text" value="01" maxlength="4">
+              </div>
+              <div class="field-group">
+                <label for="bD1">D1 (Hex 00..FF)</label>
+                <input class="text-input" id="bD1" type="text" value="01" maxlength="4">
+              </div>
+              <div class="field-group">
+                <label for="bD2">D2 (Hex 00..FF)</label>
+                <input class="text-input" id="bD2" type="text" value="00" maxlength="4">
+              </div>
+              <div class="field-group">
+                <label for="bD3">D3 (Hex 00..FF)</label>
+                <input class="text-input" id="bD3" type="text" value="00" maxlength="4">
+              </div>
+            </div>
+            <div class="result-box result-ok" id="buildOutput"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =====================================================================
+           MỤC 7: PHỤ LỤC — BẢNG ÁNH XẠ NHANH 26 DP TUYA <-> UART 9 BYTE
+           ===================================================================== -->
+      <section class="doc-section" id="sec-7">
+        <h2><span class="sec-num">7</span> Phụ Lục — Bảng Ánh Xạ Nhanh 26 DP Tuya ↔ UART 9 Byte</h2>
+        <div class="filter-bar">
+          <p style="margin:0;font-style:italic;">Dành cho kỹ sư ESP32 khi cài đặt <code>tuya_dp_adapter.c</code> và <code>dp_schema.h</code> (và để đội Main MCU đối chiếu đầy đủ).</p>
+          <input class="text-input" id="dpSearch" type="text" placeholder="Lọc nhanh DP ID, tên DP, mã CMD..." style="min-width:240px;font-family:var(--font-sans);font-size:13px;">
+        </div>
+
+        <div class="table-wrap">
+          <table id="dpTable">
+            <thead>
+              <tr>
+                <th>DP ID</th>
+                <th>Identifier (<code>DP Code</code>)</th>
+                <th>Quyền</th>
+                <th>Khung UART chiều lên (MCU → ESP)</th>
+                <th>Lệnh UART chiều xuống (ESP → MCU)</th>
+                <th>Lưu ý ánh xạ / Validate</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>1</code></td>
+                <td><code>tds_out</code> <em>(Required)</em></td>
+                <td><span class="badge badge-ro">RO</span></td>
+                <td><code>0x14</code> (<code>D2..D3</code> uint16 BE)</td>
+                <td>—</td>
+                <td><code>0–1000 ppm</code>; Deadband <code>&gt;= 3 ppm</code>, Throttling <code>15–30s</code></td>
+              </tr>
+              <tr>
+                <td><code>2</code></td>
+                <td><code>tds_in</code></td>
+                <td><span class="badge badge-ro">RO</span></td>
+                <td><code>0x14</code> (<code>D0..D1</code> uint16 BE)</td>
+                <td>—</td>
+                <td><code>0–2000 ppm</code>; Deadband <code>&gt;= 3 ppm</code>, Throttling <code>15–30s</code></td>
+              </tr>
+              <tr>
+                <td><code>3 / 5 / 4 / 6</code></td>
+                <td><code>pp</code> / <code>ro</code> / <code>cto</code> / <code>cbpa_filtertime</code></td>
+                <td><span class="badge badge-ro">RO</span></td>
+                <td><code>0x16</code> (<code>D0..D3</code>: <code>0–100%</code>)</td>
+                <td>—</td>
+                <td><strong><code>D0=DP3(L1), D1=DP5(L2), D2=DP4(L3), D3=DP6(L4)</code></strong>; Change-Only <code>&gt;= 1%</code></td>
+              </tr>
+              <tr>
+                <td><code>9</code></td>
+                <td><code>water_total</code></td>
+                <td><span class="badge badge-ro">RO</span></td>
+                <td><code>0x17</code> (<code>D0..D1</code> uint16 BE)</td>
+                <td>—</td>
+                <td>Bão hòa <code>65535 L</code>; Change-Only <code>&gt;= 1 L</code></td>
+              </tr>
+              <tr>
+                <td><code>15</code></td>
+                <td><code>child_lock</code></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x11</code> (<code>D0 Bit 2</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x03, D1=0/1</code>)</td>
+                <td>Confirm-State</td>
+              </tr>
+              <tr>
+                <td><code>21</code></td>
+                <td><code>switch</code> <em>(switch_cold)</em></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x11</code> (<code>D0 Bit 1</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x02, D1=0/1</code>)</td>
+                <td>Confirm-State</td>
+              </tr>
+              <tr>
+                <td><code>23</code></td>
+                <td><code>fault</code></td>
+                <td><span class="badge badge-ro">RO</span></td>
+                <td><code>0x11</code> (<code>D2..D3</code> uint16 BE)</td>
+                <td>—</td>
+                <td><code>Bit 0..7</code> = <code>E0..E7</code>; <code>Bit 8</code> (<code>mcu_comm_lost</code>) do ESP32 tự tổng hợp; Urgent Bypass</td>
+              </tr>
+              <tr>
+                <td><code>30</code></td>
+                <td><code>auto_clean</code> <em>(wash)</em></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x11</code> (<code>D0 Bit 3</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x04, D1=0/1</code>)</td>
+                <td>Confirm-State</td>
+              </tr>
+              <tr>
+                <td><code>101</code></td>
+                <td><code>switch_1</code> <em>(switch_hot)</em></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x11</code> (<code>D0 Bit 0</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x01, D1=0/1</code>)</td>
+                <td>Confirm-State + Safety Override</td>
+              </tr>
+              <tr>
+                <td><code>102</code></td>
+                <td><code>ph_power_level</code></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x11</code> (<code>D1</code>: <code>1..6</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x06, D1=1..6</code>)</td>
+                <td>Mặc định <code>4</code>; Urgent Bypass</td>
+              </tr>
+              <tr>
+                <td><code>17..20</code></td>
+                <td><code>ro/cto/pp/cbpa_filter_reset</code></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td>Xác nhận qua <code>0x16</code> + nhả <code>false</code></td>
+                <td><code>0x12</code> (<code>D0=0x07, D1=1..4</code>)</td>
+                <td><strong><code>DP 19→1 (PP), 17→2 (RO), 18→3 (CTO), 20→4 (CBPA)</code></strong></td>
+              </tr>
+              <tr>
+                <td><code>104</code></td>
+                <td><code>eco_schedule</code></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><em>(Nội bộ ESP32 — không qua UART)</em></td>
+                <td>Tới giờ tự bắn <code>0x12</code> (<code>D0=0x01/0x02</code>)</td>
+                <td>Raw 6B lưu NVS trên ESP32</td>
+              </tr>
+              <tr>
+                <td><code>105..108</code></td>
+                <td><code>temp_level_1..4</code></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x13</code> (<code>D0..D3</code>: <code>40–95</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x05, D1=1..4, D2=40..95</code>)</td>
+                <td><code>40..95</code>, bước <code>5°C</code>; Urgent Bypass</td>
+              </tr>
+              <tr>
+                <td><code>109..112</code></td>
+                <td><code>volume_level_1..4</code></td>
+                <td><span class="badge badge-rw">RW</span></td>
+                <td><code>0x15</code> (<code>D0..D3</code>: <code>15–100</code>)</td>
+                <td><code>0x12</code> (<code>D0=0x08, D1=1..4, D2=15..100</code>)</td>
+                <td><code>150..1000 mL</code>, bước <code>50 mL</code>; <strong><code>D2 = mL / 10</code></strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* =====================================================================
+         1. Tiện ích thông báo & Copy an toàn khi mở trực tiếp bằng file://
+         ===================================================================== */
+      const toastEl = document.getElementById("toast");
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1900);
+      }
+
+      // Dự phòng execCommand vì navigator.clipboard có thể bị chặn ở ngữ cảnh file://
+      function copyText(text, label) {
+        const done = () => showToast("Đã copy " + (label || text));
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+        } else {
+          fallbackCopy(text, done);
+        }
+      }
+
+      function fallbackCopy(text, onDone) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          onDone();
+        } catch (err) {
+          showToast("Không thể tự động copy, vui lòng chọn tay.");
+        }
+        document.body.removeChild(ta);
+      }
+
+      /* =====================================================================
+         2. Giao diện Sáng / Tối, In PDF & Menu Mobile
+         ===================================================================== */
+      const htmlEl = document.documentElement;
+      const btnTheme = document.getElementById("btnTheme");
+      const btnPrint = document.getElementById("btnPrint");
+      const btnMenu = document.getElementById("btnMenu");
+      const sidebar = document.getElementById("sidebar");
+
+      function applyTheme(theme) {
+        htmlEl.setAttribute("data-theme", theme);
+        btnTheme.textContent = theme === "dark" ? "☀️ Sáng" : "🌙 Tối";
+        try { localStorage.setItem("ro_uart_spec_theme", theme); } catch (_) {}
+      }
+
+      try {
+        const saved = localStorage.getItem("ro_uart_spec_theme");
+        if (saved === "dark" || saved === "light") applyTheme(saved);
+      } catch (_) {}
+
+      btnTheme.addEventListener("click", () => {
+        const cur = htmlEl.getAttribute("data-theme");
+        applyTheme(cur === "dark" ? "light" : "dark");
+      });
+
+      btnPrint.addEventListener("click", () => window.print());
+      btnMenu.addEventListener("click", () => sidebar.classList.toggle("open"));
+
+      // Đóng sidebar trên mobile khi người dùng bấm chọn mục lục
+      document.querySelectorAll("#tocList a").forEach((link) => {
+        link.addEventListener("click", () => sidebar.classList.remove("open"));
+      });
+
+      // Highlight mục đang xem trên thanh mục lục (Scrollspy gọn nhẹ)
+      const sections = Array.from(document.querySelectorAll("section.doc-section[id]"));
+      const tocLinks = Array.from(document.querySelectorAll("#tocList > li > a"));
+
+      function updateActiveToc() {
+        let currentId = sections[0] ? sections[0].id : "";
+        const offset = 110;
+        for (const sec of sections) {
+          if (sec.getBoundingClientRect().top <= offset) {
+            currentId = sec.id;
+          }
+        }
+        tocLinks.forEach((a) => {
+          a.classList.toggle("active", a.getAttribute("href") === "#" + currentId);
+        });
+      }
+      window.addEventListener("scroll", updateActiveToc, { passive: true });
+      updateActiveToc();
+
+      /* =====================================================================
+         3. Tương tác sơ đồ khung 9 byte & Nút Copy trong trang
+         ===================================================================== */
+      const frameBanner = document.getElementById("frameDetailBanner");
+      const byteBoxes = document.querySelectorAll("#frameDiagram .byte-box");
+      byteBoxes.forEach((box) => {
+        box.addEventListener("click", () => {
+          byteBoxes.forEach((b) => b.classList.remove("active"));
+          box.classList.add("active");
+          frameBanner.textContent = box.getAttribute("data-info") || "";
+        });
+      });
+
+      document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const el = document.getElementById(btn.getAttribute("data-copy-target"));
+          if (el) copyText(el.innerText, "đoạn mã C");
+        });
+      });
+
+      document.querySelectorAll("[data-copy-hex]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const hex = btn.getAttribute("data-copy-hex");
+          copyText(hex, "khung Hex");
+        });
+      });
+
+      /* =====================================================================
+         4. Bộ giải mã & Tạo khung 9 byte (Bám sát 100% đặc tả v1.0)
+         ===================================================================== */
+      const VALID_CMDS = {
+        0x01: [0x11, 0x13, 0x14, 0x15, 0x16, 0x17, 0x21],
+        0x02: [0x12, 0x22]
+      };
+
+      const CMD_LABELS = {
+        0x01: {
+          0x11: "0x11 — Nhóm 1: FLAGS, pH & Fault",
+          0x13: "0x13 — Nhóm 2: 4 mức nhiệt nóng nhanh",
+          0x14: "0x14 — Nhóm 3: Chất lượng nước TDS",
+          0x15: "0x15 — Nhóm 4: 4 mức lưu lượng nóng nhanh",
+          0x16: "0x16 — Nhóm 5: Tuổi thọ 4 lõi lọc",
+          0x17: "0x17 — Nhóm 6: Tổng lượng nước tích lũy",
+          0x21: "0x21 — Yêu cầu Reset Wi-Fi"
+        },
+        0x02: {
+          0x12: "0x12 — Điều khiển & Cài đặt (Control)",
+          0x22: "0x22 — Query đồng bộ / ACK Reset Wi-Fi"
+        }
+      };
+
+      const FAULT_NAMES = [
+        "Bit 0: E0 (Lỗi kết nối 2 board)",
+        "Bit 1: E1 (Tràn nước)",
+        "Bit 2: E2 (Nước yếu <= 350 ml)",
+        "Bit 3: E3 (Cảm biến nhiệt độ)",
+        "Bit 4: E4 (Không làm nóng)",
+        "Bit 5: E5 (Quá nhiệt, phì hơi)",
+        "Bit 6: E6 (Ngắn mạch bộ điện phân)",
+        "Bit 7: E7 (Hở mạch bộ điện phân)",
+        "Bit 8: mcu_comm_lost (ESP32 tự tổng hợp — Main MCU phải để 0)"
+      ];
+
+      function toHex2(n) {
+        return (n & 0xFF).toString(16).toUpperCase().padStart(2, "0");
+      }
+
+      // Công thức checksum chuẩn: tổng cộng dồn 6 byte từ Byte 1 (DIR) đến Byte 6 (D3) lấy 8 bit thấp
+      function calcChk(bytes) {
+        return (bytes[1] + bytes[2] + bytes[3] + bytes[4] + bytes[5] + bytes[6]) & 0xFF;
+      }
+
+      function decodePayload(dir, cmd, d0, d1, d2, d3) {
+        const notes = [];
+        const warns = [];
+
+        if (dir === 0x02 && cmd === 0x12) {
+          const mapBool = {
+            0x01: "Bật/tắt nước nóng (DP 101)",
+            0x02: "Bật/tắt nước lạnh (DP 21)",
+            0x03: "Khóa an toàn trẻ em (DP 15)",
+            0x04: "Sục rửa màng RO (DP 30)"
+          };
+          if (mapBool[d0]) {
+            notes.push("Sub-CMD 0x" + toHex2(d0) + ": " + mapBool[d0] + " → " + (d1 === 1 ? "ON (1)" : d1 === 0 ? "OFF (0)" : "KHÔNG HỢP LỆ (" + d1 + ")"));
+            if (d1 > 1) warns.push("D1 chỉ nhận 0x00 hoặc 0x01.");
+            notes.push("Khung MCU bắt buộc phản hồi: 0x11 (< 200 ms).");
+          } else if (d0 === 0x05) {
+            notes.push("Sub-CMD 0x05: Cài mức nhiệt nóng nhanh — Cấp " + d1 + " = " + d2 + " °C.");
+            if (d1 < 1 || d1 > 4) warns.push("D1 (cấp nhiệt) phải nằm trong 1..4.");
+            if (d2 < 40 || d2 > 95 || d2 % 5 !== 0) warns.push("D2 (nhiệt độ) phải trong [40..95] và chia hết cho 5.");
+            notes.push("Khung MCU bắt buộc phản hồi: 0x13 (< 200 ms).");
+          } else if (d0 === 0x06) {
+            notes.push("Sub-CMD 0x06: Cài cấp công suất pH = Level " + d1 + " (DP 102).");
+            if (d1 < 1 || d1 > 6) warns.push("D1 (cấp pH) phải nằm trong 1..6.");
+            notes.push("Khung MCU bắt buộc phản hồi: 0x11 (< 200 ms).");
+          } else if (d0 === 0x07) {
+            const filters = { 1: "Lõi 1 (Sơ cấp / PP)", 2: "Lõi 2 (RO)", 3: "Lõi 3 (Chức năng / CTO)", 4: "Lõi 4 (Tạo khoáng / CBPA)" };
+            notes.push("Sub-CMD 0x07: Reset tuổi thọ " + (filters[d1] || ("Lõi #" + d1 + " (không hợp lệ)")));
+            if (d1 < 1 || d1 > 4) warns.push("D1 (mã lõi lọc) phải nằm trong 1..4.");
+            notes.push("Khung MCU bắt buộc phản hồi: 0x16 (< 200 ms).");
+          } else if (d0 === 0x08) {
+            notes.push("Sub-CMD 0x08: Cài mức lưu lượng nóng nhanh — Cấp " + d1 + " = " + (d2 * 10) + " mL (val_uart = " + d2 + ").");
+            if (d1 < 1 || d1 > 4) warns.push("D1 (cấp lưu lượng) phải nằm trong 1..4.");
+            if (d2 < 15 || d2 > 100 || d2 % 5 !== 0) warns.push("D2 (lưu lượng / 10) phải trong [15..100] và chia hết cho 5 (150..1000 mL, bước 50 mL).");
+            notes.push("Khung MCU bắt buộc phản hồi: 0x15 (< 200 ms).");
+          } else {
+            warns.push("Sub-CMD D0 = 0x" + toHex2(d0) + " không nằm trong đặc tả (chỉ hỗ trợ 0x01..0x08).");
+          }
+        } else if (dir === 0x02 && cmd === 0x22) {
+          if (d0 === 0x00) notes.push("Query All: Yêu cầu Main MCU trả lần lượt 6 khung 0x11, 0x13, 0x14, 0x15, 0x16, 0x17.");
+          else if (d0 === 0x21) notes.push("ACK Reset Wi-Fi: Xác nhận ESP32 đã nhận lệnh 0x21 và vào chế độ ghép nối.");
+          else warns.push("D0 = 0x" + toHex2(d0) + " không hợp lệ cho lệnh 0x22 (chỉ nhận 0x00 hoặc 0x21).");
+        } else if (dir === 0x01 && cmd === 0x11) {
+          const flags = [
+            "switch_hot=" + ((d0 & 0x01) ? "ON" : "OFF"),
+            "switch_cold=" + ((d0 & 0x02) ? "ON" : "OFF"),
+            "child_lock=" + ((d0 & 0x04) ? "ON" : "OFF"),
+            "wash=" + ((d0 & 0x08) ? "ON" : "OFF")
+          ];
+          notes.push("FLAGS (0x" + toHex2(d0) + "): " + flags.join(", "));
+          if (d0 & 0xF0) warns.push("Bit 4..7 của FLAGS là dự phòng, Main MCU cần điền 0.");
+          notes.push("ph_power_level = " + d1 + (d1 >= 1 && d1 <= 6 ? "" : " (NGOÀI DẢI 1..6)"));
+          if (d1 < 1 || d1 > 6) warns.push("ph_power_level phải nằm trong 1..6.");
+          const fault = (d2 << 8) | d3;
+          const activeFaults = [];
+          for (let b = 0; b < FAULT_NAMES.length; b++) {
+            if (fault & (1 << b)) activeFaults.push(FAULT_NAMES[b]);
+          }
+          notes.push("fault = 0x" + fault.toString(16).toUpperCase().padStart(4, "0") + " → " + (activeFaults.length ? activeFaults.join("; ") : "Không có lỗi (0)"));
+          if (fault & 0x0100) warns.push("Bit 8 (mcu_comm_lost) do ESP32 tự tổng hợp, Main MCU luôn phải gửi 0.");
+        } else if (dir === 0x01 && cmd === 0x13) {
+          const vals = [d0, d1, d2, d3];
+          notes.push("4 mức nhiệt nóng nhanh: [" + vals.map((v) => v + "°C").join(", ") + "]");
+          vals.forEach((v, idx) => {
+            if (v < 40 || v > 95 || v % 5 !== 0) warns.push("temp_level_" + (idx + 1) + " = " + v + " ngoài [40..95] hoặc không chia hết 5.");
+          });
+        } else if (dir === 0x01 && cmd === 0x14) {
+          const tdsIn = (d0 << 8) | d1;
+          const tdsOut = (d2 << 8) | d3;
+          notes.push("tds_in = " + tdsIn + " ppm (0x" + tdsIn.toString(16).toUpperCase().padStart(4, "0") + "), tds_out = " + tdsOut + " ppm (0x" + tdsOut.toString(16).toUpperCase().padStart(4, "0") + ")");
+          if (tdsIn > 2000) warns.push("tds_in vượt dải chuẩn 0–2000 ppm.");
+          if (tdsOut > 1000) warns.push("tds_out vượt dải chuẩn 0–1000 ppm.");
+        } else if (dir === 0x01 && cmd === 0x15) {
+          const vals = [d0, d1, d2, d3];
+          notes.push("4 mức lưu lượng nóng nhanh: [" + vals.map((v) => (v * 10) + " mL").join(", ") + "] (raw: [" + vals.join(", ") + "])");
+          vals.forEach((v, idx) => {
+            if (v < 15 || v > 100 || v % 5 !== 0) warns.push("vol_level_" + (idx + 1) + " raw=" + v + " ngoài [15..100] hoặc không chia hết 5.");
+          });
+        } else if (dir === 0x01 && cmd === 0x16) {
+          const vals = [d0, d1, d2, d3];
+          notes.push("Tuổi thọ 4 tầng lõi lọc: Sơ cấp=" + d0 + "%, RO=" + d1 + "%, Chức năng=" + d2 + "%, Tạo khoáng=" + d3 + "%");
+          vals.forEach((v, idx) => {
+            if (v > 100) warns.push("filter_life_" + (idx + 1) + " = " + v + "% vượt 100%.");
+          });
+        } else if (dir === 0x01 && cmd === 0x17) {
+          const water = (d0 << 8) | d1;
+          notes.push("water_total = " + water + " L (0x" + water.toString(16).toUpperCase().padStart(4, "0") + ")");
+          if (d2 !== 0 || d3 !== 0) warns.push("Byte D2, D3 dự phòng cần điền 0x00.");
+        } else if (dir === 0x01 && cmd === 0x21) {
+          notes.push("Yêu cầu Reset Wi-Fi: " + (d0 === 0 ? "0x00 (BLE Pairing)" : d0 === 1 ? "0x01 (AP Mode)" : "0x" + toHex2(d0) + " (KHÔNG HỢP LỆ)"));
+          if (d0 > 1) warns.push("D0 chỉ nhận 0x00 (BLE) hoặc 0x01 (AP Mode).");
+        }
+        return { notes, warns };
+      }
+
+      const decodeInput = document.getElementById("decodeInput");
+      const decodeOutput = document.getElementById("decodeOutput");
+
+      function runDecode() {
+        // Chấp nhận cả dạng "A0 02 ...", "0xA0, 0x02, ..." hoặc dính liền 18 ký tự hex
+        const raw = decodeInput.value.trim();
+        let tokens = raw.replace(/0x/gi, "").match(/[0-9a-fA-F]{2}/g) || [];
+        if (tokens.length !== 9) {
+          decodeOutput.className = "result-box result-err";
+          decodeOutput.innerHTML = "<strong>❌ Độ dài không hợp lệ:</strong> Nhận được <code>" + tokens.length + "</code> byte, giao thức yêu cầu đúng <strong>9 byte</strong>.";
+          return;
+        }
+        const bytes = tokens.map((t) => parseInt(t, 16));
+        const expectedChk = calcChk(bytes);
+        const dir = bytes[1];
+        const cmd = bytes[2];
+        const errs = [];
+
+        if (bytes[0] !== 0xA0) errs.push("Header sai: nhận <code>0x" + toHex2(bytes[0]) + "</code> (chuẩn là <code>0xA0</code>).");
+        if (dir !== 0x01 && dir !== 0x02) errs.push("DIR sai: nhận <code>0x" + toHex2(dir) + "</code> (chỉ nhận <code>0x01</code> hoặc <code>0x02</code>).");
+        else if (!VALID_CMDS[dir].includes(cmd)) errs.push("CMD <code>0x" + toHex2(cmd) + "</code> không thuộc tập lệnh hợp lệ của chiều <code>DIR=0x" + toHex2(dir) + "</code>.");
+        if (bytes[8] !== 0xAF) errs.push("Tail sai: nhận <code>0x" + toHex2(bytes[8]) + "</code> (chuẩn là <code>0xAF</code>).");
+        if (bytes[7] !== expectedChk) errs.push("Checksum sai: nhận <code>0x" + toHex2(bytes[7]) + "</code>, tính đúng phải là <code>0x" + toHex2(expectedChk) + "</code>.");
+
+        if (errs.length > 0) {
+          decodeOutput.className = "result-box result-err";
+          decodeOutput.innerHTML =
+            "<strong>❌ Khung KHÔNG HỢP LỆ (Parser sẽ bỏ 1 byte để resync):</strong>" +
+            "<ul style='margin:6px 0 0;'>" + errs.map((e) => "<li>" + e + "</li>").join("") + "</ul>";
+          return;
+        }
+
+        const decoded = decodePayload(dir, cmd, bytes[3], bytes[4], bytes[5], bytes[6]);
+        const dirText = dir === 0x01 ? "Main MCU → ESP32 (0x01)" : "ESP32 → Main MCU (0x02)";
+        const cmdText = CMD_LABELS[dir][cmd] || ("0x" + toHex2(cmd));
+
+        decodeOutput.className = "result-box " + (decoded.warns.length ? "result-err" : "result-ok");
+        decodeOutput.innerHTML =
+          "<div><strong>✅ Khung 9 byte HỢP LỆ 4/4 điều kiện</strong> — Checksum <code>0x" + toHex2(expectedChk) + "</code> khớp.</div>" +
+          "<div style='margin-top:6px;'><strong>Chiều:</strong> " + dirText + " &nbsp;|&nbsp; <strong>Lệnh:</strong> <code>" + cmdText + "</code></div>" +
+          "<ul style='margin:6px 0 0;'>" + decoded.notes.map((n) => "<li>" + n + "</li>").join("") + "</ul>" +
+          (decoded.warns.length
+            ? "<div style='margin-top:8px;color:var(--rose);'><strong>⚠️ Cảnh báo dải tham số:</strong><ul style='margin:4px 0 0;'>" + decoded.warns.map((w) => "<li>" + w + "</li>").join("") + "</ul></div>"
+            : "");
+      }
+
+      document.getElementById("btnDecode").addEventListener("click", runDecode);
+      decodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") runDecode(); });
+      runDecode();
+
+      // Nút "Giải mã" ở từng dòng bảng Golden Test Vectors
+      document.querySelectorAll("[data-decode-hex]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activateTab("pane-decode");
+          decodeInput.value = btn.getAttribute("data-decode-hex");
+          runDecode();
+          document.getElementById("tool-tester").scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+      });
+
+      /* =====================================================================
+         5. Tab Tạo khung & Tính Checksum tự động
+         ===================================================================== */
+      const bDir = document.getElementById("bDir");
+      const bCmd = document.getElementById("bCmd");
+      const bInputs = ["bD0", "bD1", "bD2", "bD3"].map((id) => document.getElementById(id));
+      const buildOutput = document.getElementById("buildOutput");
+
+      function populateCmdOptions() {
+        const dir = parseInt(bDir.value, 16);
+        bCmd.innerHTML = "";
+        VALID_CMDS[dir].forEach((c) => {
+          const opt = document.createElement("option");
+          opt.value = toHex2(c);
+          opt.textContent = CMD_LABELS[dir][c];
+          bCmd.appendChild(opt);
+        });
+        runBuild();
+      }
+
+      function parseHexByte(str) {
+        const cleaned = (str || "").trim().replace(/^0x/i, "");
+        if (!/^[0-9a-fA-F]{1,2}$/.test(cleaned)) return null;
+        return parseInt(cleaned, 16);
+      }
+
+      function runBuild() {
+        const dir = parseInt(bDir.value, 16);
+        const cmd = parseInt(bCmd.value, 16);
+        const dVals = bInputs.map((el) => parseHexByte(el.value));
+        if (dVals.some((v) => v === null)) {
+          buildOutput.className = "result-box result-err";
+          buildOutput.innerHTML = "<strong>❌ Nhập sai định dạng byte:</strong> D0..D3 phải là giá trị Hex 1–2 chữ số (<code>00</code> đến <code>FF</code>).";
+          return;
+        }
+        const frame = [0xA0, dir, cmd, dVals[0], dVals[1], dVals[2], dVals[3], 0x00, 0xAF];
+        frame[7] = calcChk(frame);
+        const hexStr = frame.map(toHex2).join(" ");
+        const cArr = "{ " + frame.map((b) => "0x" + toHex2(b)).join(", ") + " }";
+        const decoded = decodePayload(dir, cmd, dVals[0], dVals[1], dVals[2], dVals[3]);
+
+        buildOutput.className = "result-box " + (decoded.warns.length ? "result-err" : "result-ok");
+        buildOutput.innerHTML =
+          "<div class='hex-cell' style='margin-bottom:8px;'>" +
+            "<span class='hex-str'>" + hexStr + "</span>" +
+            "<button class='btn btn-sm' type='button' id='btnCopyBuiltHex'>📋 Copy Hex</button>" +
+            "<button class='btn btn-sm' type='button' id='btnCopyBuiltC'>📋 Copy mảng C</button>" +
+          "</div>" +
+          "<div style='font-size:12.5px;color:var(--text-muted);margin-bottom:6px;'>Mảng C: <code>const uint8_t frame[9] = " + cArr + ";</code> &nbsp;|&nbsp; CHK = <code>0x" + toHex2(frame[7]) + "</code></div>" +
+          "<ul style='margin:4px 0 0;'>" + decoded.notes.map((n) => "<li>" + n + "</li>").join("") + "</ul>" +
+          (decoded.warns.length
+            ? "<div style='margin-top:6px;color:var(--rose);'><strong>⚠️ Lưu ý:</strong> " + decoded.warns.join(" ") + "</div>"
+            : "");
+
+        document.getElementById("btnCopyBuiltHex").addEventListener("click", () => copyText(hexStr, "khung Hex"));
+        document.getElementById("btnCopyBuiltC").addEventListener("click", () => copyText(cArr, "mảng C"));
+      }
+
+      bDir.addEventListener("change", populateCmdOptions);
+      bCmd.addEventListener("change", runBuild);
+      bInputs.forEach((el) => el.addEventListener("input", runBuild));
+      populateCmdOptions();
+
+      // Chuyển tab trong công cụ kiểm tra
+      const tabBtns = document.querySelectorAll(".tab-btn");
+      const tabPanes = document.querySelectorAll(".tool-pane");
+      function activateTab(paneId) {
+        tabBtns.forEach((b) => b.classList.toggle("active", b.getAttribute("data-tab") === paneId));
+        tabPanes.forEach((p) => p.classList.toggle("active", p.id === paneId));
+      }
+      tabBtns.forEach((btn) => {
+        btn.addEventListener("click", () => activateTab(btn.getAttribute("data-tab")));
+      });
+
+      /* =====================================================================
+         6. Lọc nhanh bảng Phụ lục 26 DP Tuya
+         ===================================================================== */
+      const dpSearch = document.getElementById("dpSearch");
+      const dpRows = Array.from(document.querySelectorAll("#dpTable tbody tr"));
+      dpSearch.addEventListener("input", () => {
+        const q = dpSearch.value.trim().toLowerCase();
+        dpRows.forEach((row) => {
+          row.style.display = row.innerText.toLowerCase().includes(q) ? "" : "none";
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
