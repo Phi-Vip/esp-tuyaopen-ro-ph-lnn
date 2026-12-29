@@ -19,6 +19,17 @@
 #include "tkl_ota.h"
 #include "tuya_authorize.h"
 #include "tuya_iot_dp.h"
+#include "tuya_lan.h"
+#include "tuya_protocol.h"
+#if defined(ENABLE_BT_CTRL) && (ENABLE_BT_CTRL == 1)
+#include "ble_mgr.h"
+#endif
+
+/* Khóa cứng biên dịch: TuyaOpen bắt buộc bật giao thức LAN v3.5 (AES-128-GCM),
+ * không cho phép hạ cấp xuống LAN v3.3 cũ trên sản phẩm thương mại. */
+#if !defined(TUYA_LPV35)
+#error "Yeu cau SDK TuyaOpen bat giao thuc LAN v3.5 (TUYA_LPV35)"
+#endif
 
 /* Khóa KV lưu cờ yêu cầu mở riêng AP Mode xuyên qua lần reboot của tuya_iot_reset() */
 #define KV_KEY_AP_ONLY_BOOT "ro_pair_ap"
@@ -110,6 +121,23 @@ static void tuya_net_log_upgrade_info(const cJSON *upgrade)
               cJSON_IsNumber(sz_item) ? sz_item->valueint : -1);
 }
 
+/* Giải mã nguồn phát lệnh DP để phân tách rõ luồng Cloud MQTT, LAN v3.5 và BLE Local trên log */
+static inline const char *tuya_net_cmd_src_str(dp_cmd_type_t cmd_tp)
+{
+    switch (cmd_tp) {
+    case DP_CMD_LAN:
+        return "LAN_v3.5";
+    case DP_CMD_MQ:
+        return "MQTT_Cloud";
+    case DP_CMD_TIMER:
+        return "Timer";
+    case DP_CMD_BT:
+        return "BLE_Local";
+    default:
+        return "Khac";
+    }
+}
+
 /* CẢNH BÁO ĐA LUỒNG (CORE 0):
  * Callback này chạy trực tiếp trên luồng mạng task_tuya_iot (Core 0).
  * Tuyệt đối KHÔNG chờ ACK UART, không gọi hàm blocking và không giữ Mutex qua I/O tại đây;
@@ -184,19 +212,24 @@ static void tuya_net_event_handler(tuya_iot_client_t *client, tuya_event_msg_t *
         break;
 
     case TUYA_EVENT_DP_RECEIVE_OBJ:
-        /* Core 0 chỉ sao chép gói DP vào Queue non-blocking sang Core 1 (task_dp_engine) */
+        /* Core 0 chỉ sao chép gói DP vào Queue non-blocking sang Core 1 (task_dp_engine),
+         * gom chung 1 đường ống Confirm-State cho cả Cloud MQTT, LAN v3.5 và BLE Local. */
         if (event->value.dpobj != NULL) {
-            PR_NOTICE("[RO_USER | DP_RX] App gui xuong %u lenh (kenh=%d)",
-                      (unsigned)event->value.dpobj->dpscnt, event->value.dpobj->cmd_tp);
+            PR_NOTICE("[RO_USER | DP_RX] App gui xuong %u lenh (kenh=%s[%d])",
+                      (unsigned)event->value.dpobj->dpscnt,
+                      tuya_net_cmd_src_str(event->value.dpobj->cmd_tp),
+                      (int)event->value.dpobj->cmd_tp);
             tuya_dp_adapter_on_tuya_obj_rx(event->value.dpobj);
         }
         break;
 
     case TUYA_EVENT_DP_RECEIVE_RAW:
         if (event->value.dpraw != NULL) {
-            PR_NOTICE("[RO_USER | DP_RX] App gui RAW DP %u (do_dai=%u B)",
+            PR_NOTICE("[RO_USER | DP_RX] App gui RAW DP %u (do_dai=%u B, kenh=%s[%d])",
                       (unsigned)event->value.dpraw->dp.id,
-                      (unsigned)event->value.dpraw->dp.len);
+                      (unsigned)event->value.dpraw->dp.len,
+                      tuya_net_cmd_src_str(event->value.dpraw->cmd_tp),
+                      (int)event->value.dpraw->cmd_tp);
             tuya_dp_adapter_on_tuya_raw_rx(event->value.dpraw);
         }
         break;
@@ -304,9 +337,21 @@ OPERATE_RET tuya_net_mgr_init(ro_net_state_cb_t state_cb)
 #endif
 
     s_inited = true;
-    PR_INFO("[RO_USER | NET] Khoi tao mang OK (PID=%s, fw_key=NULL[TuyaOpen], ghep_noi=%s)",
+    /* Xác nhận phiên bản LAN đang biên dịch khớp cứng LPV3.5 (AES-128-GCM, TCP 6668) */
+    if (strcmp(TUYA_LPV35, "3.5") != 0) {
+        PR_ERR("[RO_USER | NET] Sai phien ban giao thuc LAN (%s != 3.5)!", TUYA_LPV35);
+        return OPRT_COM_ERROR;
+    }
+    PR_INFO("[RO_USER | NET] Khoi tao mang OK (PID=%s, fw_key=NULL[TuyaOpen], ghep_noi=%s, LAN=v%s[AES-GCM], BLE_DP=%s)",
             TUYA_PRODUCT_ID,
-            (s_pair_mode == RO_PAIR_MODE_AP_ONLY) ? "AP_ONLY" : "BLE_COMBO");
+            (s_pair_mode == RO_PAIR_MODE_AP_ONLY) ? "AP_ONLY" : "BLE_COMBO",
+            TUYA_LPV35,
+#if defined(ENABLE_BT_CTRL) && (ENABLE_BT_CTRL == 1)
+            "BAT"
+#else
+            "TAT"
+#endif
+    );
     return OPRT_OK;
 }
 
@@ -393,6 +438,26 @@ bool tuya_net_mgr_is_wifi_up(void)
 bool tuya_net_mgr_is_cloud_online(void)
 {
     return s_cloud_up;
+}
+
+bool tuya_net_mgr_is_lan_connected(void)
+{
+    return tuya_lan_is_connected();
+}
+
+uint32_t tuya_net_mgr_get_lan_client_count(void)
+{
+    int cnt = tuya_lan_get_connect_client_num();
+    return (cnt > 0) ? (uint32_t)cnt : 0U;
+}
+
+bool tuya_net_mgr_is_ble_connected(void)
+{
+#if defined(ENABLE_BT_CTRL) && (ENABLE_BT_CTRL == 1)
+    return tuya_ble_is_connected();
+#else
+    return false;
+#endif
 }
 
 tuya_iot_client_t *tuya_net_mgr_get_client(void)

@@ -6,6 +6,7 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "tuya_cloud_types.h"
 #include "tuya_iot.h"
 
@@ -81,6 +82,21 @@ bool tuya_net_mgr_is_wifi_up(void);
  * @brief Kiểm tra kết nối MQTT tới Tuya Cloud hiện có đang Online hay không.
  */
 bool tuya_net_mgr_is_cloud_online(void);
+
+/**
+ * @brief Kiểm tra có ít nhất 1 phiên LAN v3.5 (AES-128-GCM, TCP 6668) đang kết nối với App hay không.
+ */
+bool tuya_net_mgr_is_lan_connected(void);
+
+/**
+ * @brief Đọc số lượng phiên khách App đang kết nối qua kênh LAN v3.5.
+ */
+uint32_t tuya_net_mgr_get_lan_client_count(void);
+
+/**
+ * @brief Kiểm tra kênh điều khiển cục bộ BLE Local (ENABLE_BT_CTRL) hiện có đang kết nối hay không.
+ */
+bool tuya_net_mgr_is_ble_connected(void);
 
 /**
  * @brief Truy xuất con trỏ tuya_iot_client_t nội bộ (chỉ dùng bên trong lớp tuya_bridge/).

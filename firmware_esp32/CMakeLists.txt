@@ -6,9 +6,9 @@
 set(APP_PATH ${CMAKE_CURRENT_LIST_DIR})
 get_filename_component(APP_NAME ${APP_PATH} NAME)
 
-# Danh sách file nguồn đang kích hoạt (Phase 1 + Phase 3.A/3.B/3.C).
-# Lưu ý Strict Scope: Các module còn lại của Phase 4-5 (dp_shadow, dp_filter,
-# reliability, factory_test) sẽ được thêm tuần tự khi triển khai tới mục đó.
+# Danh sách file nguồn đang kích hoạt (Phase 1 + Phase 3 + Phase 4.A/4.B).
+# Lưu ý Strict Scope: Các module còn lại của Phase 5 (reliability, factory_test)
+# sẽ được thêm tuần tự khi triển khai tới mục đó.
 set(APP_SRCS
     ${APP_PATH}/src/main/tuya_app_main.c
     ${APP_PATH}/src/hal/hal_board.c
@@ -16,6 +16,8 @@ set(APP_SRCS
     ${APP_PATH}/src/uart_proto/uart_parser.c
     ${APP_PATH}/src/uart_proto/uart_tx_mgr.c
     ${APP_PATH}/src/dp_engine/dp_confirm.c
+    ${APP_PATH}/src/dp_engine/dp_shadow.c
+    ${APP_PATH}/src/dp_engine/dp_filter.c
     ${APP_PATH}/src/dp_engine/eco_scheduler.c
     ${APP_PATH}/src/tuya_bridge/tuya_net_mgr.c
     ${APP_PATH}/src/tuya_bridge/tuya_dp_adapter.c

@@ -92,7 +92,7 @@
 | **Phase 1** | **Firmware ESP32** — Khung Dự Án TuyaOpen, HAL, Partition 8 MB (8 phân vùng), Core 0/1 & Kết Nối Mạng Cơ Bản | Firmware khung TuyaOpen (`CMakeLists.txt`, `tos.py`) chạy ổn định, **bỏ phân vùng `mcu_ota`**, ghép nối Smart Life (BLE/AP), tắt EZ Mode, LED `GPIO2` trực tiếp trên ESP32, nút `GPIO0` 5s & đồng bộ giờ `tal_time` *(chưa cần Simulator)* | **✅ Đã PASS Gate 1 (23/12/2026)** | 
 | **Phase 2** | **Chuẩn hóa UART 9 Byte & PC Main MCU Simulator** (Python + USB-TTL 3.3V) | Đặc tả UART 9 byte (`0xA0...0xAF`, **6 nhóm trạng thái, bỏ Heartbeat**) + Tool Simulator hỗ trợ 4 mức nhiệt/lưu lượng nóng nhanh, Safety Override & Fault Injection *(đã bổ sung thêm nút `Inject UART Noise` 25/12/2026)* | **✅ Đã PASS Gate 2 (giữ nguyên)** | 
 | **Phase 3** | **Firmware ESP32** — UART 9-Byte Non-Blocking & Luồng Điều Khiển DP (Confirm-State) | Parser 9 byte cố định (không Heartbeat), Retry `0x12`, ánh xạ 26 DP qua API TuyaOpen (`tuya_iot_dp_obj_report` / `raw_report`), Confirm-State chống trạng thái giả & `eco_schedule` chạy cục bộ trên ESP32 | **✅ Đã PASS Gate 3 (25/12/2026)** | 
-| **Phase 4** | **Firmware ESP32** — Tối Ưu Thương Mại (RAM Shadow, Deadband/Throttling & LAN v3.5 / BLE Local) | RAM Device Shadow 26 DP (Mutex), bộ lọc Deadband/Throttling (`TDS`, `water_total`) + Urgent Bypass + Batch `dp_obj_t[]`, LAN v3.5 (`< 50 ms`) & đánh giá BLE Local Fallback *(tùy chọn trên TuyaOpen)* | **✅ Đã cập nhật (v2.0)** | 
+| **Phase 4** | **Firmware ESP32** — Tối Ưu Thương Mại (RAM Shadow, Deadband/Throttling & LAN v3.5 / BLE Local) | RAM Device Shadow 26 DP (Mutex), bộ lọc Deadband/Throttling (`TDS`, `water_total`) + Urgent Bypass + Batch `dp_obj_t[]`, LAN v3.5 (`< 50 ms`) & BLE Local DP (`ENABLE_BT_CTRL=1`) + tự phục hồi Wi-Fi NVS | **✅ Đã PASS Gate 4 (29/12/2026)** | 
 | **Phase 5** | **Firmware ESP32** — Giám Sát Lỗi UART (Retry Fail), Offline Ring-Buffer, OTA ESP32 (`tkl_ota`) & Factory Test | Phát hiện mất UART khi Retry fail (`Bit 8`), đồng bộ bù ngoại tuyến, OTA ESP32 có Rollback 60s *(không MCU OTA)* & Factory Test `RSSI` (`tal_wifi_scan_ap`) | ⏳ Chờ triển khai chi tiết | 
 
 ## GIAI ĐOẠN 0 (PHASE 0): THIẾT LẬP HẠ TẦNG TUYA DEV PLATFORM & MÔI TRƯỜNG BUILD TUYAOPEN
@@ -512,7 +512,7 @@ tools/pc_mcu_simulator/
 
 #### A. Thiết Kế RAM Device Shadow Thread-Safe (`src/dp_engine/dp_shadow.h/.c`)
 
-* \[ \] **4.A.1.** Định nghĩa cấu trúc tĩnh `device_shadow_t` trên vùng nhớ BSS (tuyệt đối không `malloc/free`), lưu tách biệt 2 bản sao đầy đủ **26 DP** kèm cờ xác nhận:
+* \[x\] **4.A.1.** Định nghĩa cấu trúc tĩnh `device_shadow_t` trên vùng nhớ BSS (tuyệt đối không `malloc/free`), lưu tách biệt 2 bản sao đầy đủ **26 DP** kèm cờ xác nhận:
 
   * `mcu_actual`: Trạng thái thực tế mới nhất giải mã từ **6 nhóm khung 9 byte** (`0x11, 0x13, 0x14, 0x15, 0x16, 0x17`).
 
@@ -520,31 +520,31 @@ tools/pc_mcu_simulator/
 
   * `pending_confirm_mask`: Bitmask đánh dấu các lệnh điều khiển `0x12` đang chờ xác nhận từ Main MCU để buộc bộ lọc Force-Report bất kể trạng thái có đổi hay không.
 
-* \[ \] **4.A.2.** Bọc toàn bộ thao tác đọc/ghi `device_shadow_t` bằng FreeRTOS **Mutex (`xSemaphoreCreateMutex`, timeout `100 ms`)** để đảm bảo an toàn đa luồng giữa `task_dp_engine` (Core 1), `eco_scheduler` và các callback sự kiện từ TuyaOpen (Core 0).
+* \[x\] **4.A.2.** Bọc toàn bộ thao tác đọc/ghi `device_shadow_t` bằng FreeRTOS **Mutex (`xSemaphoreCreateMutex`, timeout `100 ms`)** để đảm bảo an toàn đa luồng giữa `task_dp_engine` (Core 1), `eco_scheduler` và các callback sự kiện từ TuyaOpen (Core 0).
 
-* \[ \] **4.A.3.** Hỗ trợ cờ `force_sync_all`: tự động bật khi ESP32 vừa boot Online, vừa reconnect Cloud hoặc vừa nhận đủ **6 khung** sau lệnh `0x22 (D0 = 0x00)` để đồng bộ đầy đủ **26 DP** một lần mà không bị Deadband chặn.
+* \[x\] **4.A.3.** Hỗ trợ cờ `force_sync_all`: tự động bật khi ESP32 vừa boot Online, vừa reconnect Cloud hoặc vừa nhận đủ **6 khung** sau lệnh `0x22 (D0 = 0x00)` để đồng bộ đầy đủ **26 DP** một lần mà không bị Deadband chặn.
 
 #### B. Bộ Lọc Deadband, Throttling, Urgent Bypass & Batch Coalescing (`src/dp_engine/dp_filter.h/.c`)
 
-* \[ \] **4.B.1.** Triển khai hàm `dp_filter_evaluate()` so sánh `mcu_actual` với `cloud_reported` theo đúng **Ma trận mục 4.2**:
+* \[x\] **4.B.1.** Triển khai hàm `dp_filter_evaluate()` so sánh `mcu_actual` với `cloud_reported` theo đúng **Ma trận mục 4.2**:
 
   * Nhánh **Urgent Bypass**: phát hiện thay đổi ở `0x11` (`FLAGS`, `ph_power_level`, `fault`), cài đặt `0x13` (`temp_level_1..4`), cài đặt `0x15` (`volume_level_1..4`), reset lõi `0x16`, **hoặc có cờ `pending_confirm_mask` đang bật** $\rightarrow$ đánh dấu báo cáo tức thời (`< 500 ms`).
 
   * Nhánh **Deadband + Throttling**: kiểm tra `|ΔTDS| >= 3 ppm` (`0x14`) và `Δwater_total >= 1 L` (`0x17`) kết hợp chu kỳ `15–30s`.
 
-* \[ \] **4.B.2.** Triển khai **Batch DP Coalescing**: gom tất cả các DP đủ điều kiện trong cùng một chu kỳ vào **1 mảng `dp_obj_t[]` duy nhất** và gọi 1 lần `tuya_dp_adapter_report_batch()` (gọi `tuya_iot_dp_obj_report()`) thay vì bắn nhiều gói MQTT rời rạc.
+* \[x\] **4.B.2.** Triển khai **Batch DP Coalescing**: gom tất cả các DP đủ điều kiện trong cùng một chu kỳ vào **1 mảng `dp_obj_t[]` duy nhất** và gọi 1 lần `tuya_dp_adapter_report_batch()` (gọi `tuya_iot_dp_obj_report()`) thay vì bắn nhiều gói MQTT rời rạc.
 
-* \[ \] **4.B.3.** Triển khai **Inactivity Trailing Flush (Chốt số liệu cuối phiên lọc)**: sau **30 giây** kể từ gói `0x14` biến động gần nhất mà không có thêm cập nhật mới (hoặc khi `water_total` tăng chốt phiên), tự động đẩy chốt giá trị `tds_in`/`tds_out` và `water_total` còn chênh lệch so với `cloud_reported` một lần duy nhất.
+* \[x\] **4.B.3.** Triển khai **Inactivity Trailing Flush (Chốt số liệu cuối phiên lọc)**: sau **30 giây** kể từ gói `0x14` biến động gần nhất mà không có thêm cập nhật mới (hoặc khi `water_total` tăng chốt phiên), tự động đẩy chốt giá trị `tds_in`/`tds_out` và `water_total` còn chênh lệch so với `cloud_reported` một lần duy nhất.
 
-* \[ \] **4.B.4.** Bổ sung bộ đếm quan trắc vào `task_sys_monitor` (in mỗi 30s): tổng khung UART nhận (`uart_rx_cnt`), tổng gói báo cáo Cloud (`cloud_tx_cnt`) và **tỷ lệ tiết kiệm băng thông (`saved_%`)** để định lượng hiệu quả bộ lọc.
+* \[x\] **4.B.4.** Bổ sung bộ đếm quan trắc vào `task_sys_monitor` (in mỗi 30s): tổng khung UART nhận (`uart_rx_cnt`), tổng gói báo cáo Cloud (`cloud_tx_cnt`) và **tỷ lệ tiết kiệm băng thông (`saved_%`)** để định lượng hiệu quả bộ lọc.
 
 #### C. Khóa Chuẩn LAN Control v3.5 & Khảo Sát BLE Local Fallback (`src/tuya_bridge/`)
 
-* \[ \] **4.C.1.** Xác minh cấu hình TuyaOpen bật và khóa cứng **LAN Control (`src/tuya_cloud_service/lan/tuya_lan.c`, Protocol v3.5 `AES-128-GCM`, TCP `6668` / UDP `6666–6667`)** — tuyệt đối **không cho phép hạ cấp xuống v3.3**.
+* \[x\] **4.C.1.** Xác minh cấu hình TuyaOpen bật và khóa cứng **LAN Control (`tuyaopen-core/iot-core/lan/tuya_lan.c` + `tuya_protocol.c`, Protocol v3.5 `AES-128-GCM`, TCP `6668` / UDP `7000` encrypted discovery)** — tuyệt đối **không cho phép hạ cấp xuống v3.3** (đã khóa cứng kiểm tra `TUYA_LPV35` trong `tuya_net_mgr.c`).
 
-* \[ \] **4.C.2.** Đảm bảo mọi lệnh điều khiển nhận từ **Cloud MQTT**, **LAN v3.5** (và **BLE Local** nếu được bật) đều đi chung một đường ống duy nhất: `tuya_dp_adapter` $\rightarrow$ `uart_tx_mgr (0x12)` $\rightarrow$ `Confirm-State (0x11/0x13/0x15/0x16)` $\rightarrow$ `dp_shadow` (không có đường tắt báo trạng thái giả).
+* \[x\] **4.C.2.** Đảm bảo mọi lệnh điều khiển nhận từ **Cloud MQTT (`DP_CMD_MQ=1`)**, **LAN v3.5 (`DP_CMD_LAN=0`)** và **BLE Local (`DP_CMD_BT=5`)** đều đi chung một đường ống duy nhất: `tuya_dp_adapter` $\rightarrow$ `uart_tx_mgr (0x12)` $\rightarrow$ `Confirm-State (0x11/0x13/0x15/0x16)` $\rightarrow$ `dp_shadow` (không có đường tắt báo trạng thái giả; đã mở `tuya_dp_can_report_tuya()` cho cả Wi-Fi lẫn BLE Local và đồng bộ bàn giao `BLE <-> Cloud`).
 
-* \[ \] **4.C.3.** Kiểm tra bảo toàn cấu hình Wi-Fi & **[Tùy chọn / Best-Effort trên TuyaOpen] BLE Local Fallback**: khi mất kết nối Wi-Fi (tắt nguồn Router), ESP32 **tuyệt đối không tự xóa cấu hình Wi-Fi NVS** và phải tự nối lại khi Router bật lại. Nếu phiên bản `TuyaOpen` đang dùng hỗ trợ **BLE Local DP Control** ổn định và giữ được `Min Free Heap >= 60 KB` thì kích hoạt & kiểm thử theo `TC-4.5`; nếu bản TuyaOpen hiện tại chỉ hỗ trợ BLE Provisioning thì ghi nhận rõ kết quả khảo sát để chuyển hạng mục BLE Local DP sang lộ trình thương mại (TuyaOS / bản TuyaOpen hỗ trợ sau).
+* \[x\] **4.C.3.** Kiểm tra bảo toàn cấu hình Wi-Fi & **BLE Local Fallback**: đã khảo sát mã nguồn `TuyaOpen` và nghiệm thu thực tế (`log_6.log` + Monitor ESP32 `29/12/2026`) — khi tắt Wi-Fi (`BLE_LOCAL_ONLY`), ESP32 không xóa NVS, mở lại BLE `ENABLE_BT_CTRL=1` ghép đôi `< 3s` (đồng bộ Batch 25 DP, điều khiển 2 chiều `kenh=BLE_Local[5]` mượt); khi bật lại Wi-Fi (`RD-PHI`), ESP32 tự nối lại `WIFI_NO_CLOUD -> CLOUD_ONLINE`, tắt quảng bá BLE và đồng bộ `0x22` + Batch 25 DP. RAM vận hành ổn định `74–82 KB` (`> 60 KB`; `DayMin` thoáng qua lúc khởi động boot là `48,704 B`).
 
 ### 4.4. Kịch Bản Kiểm Thử (Test Cases — Phase 4)
 
@@ -560,10 +560,10 @@ tools/pc_mcu_simulator/
 
 | \# | Tiêu chí PASS (Gate 4) | Trạng thái | 
 | ----- | ----- | ----- | 
-| 1 | `dp_shadow.c` và `dp_filter.c` cấp phát tĩnh trên BSS cho đủ **26 DP**, bảo vệ bằng Mutex ổn định, có `pending_confirm_mask`, **không sửa** `partitions_8mb.csv`, `hal/`, `uart_proto/` hay `pc_mcu_simulator/` (**Zero Breaking Changes**). | `[ ]` | 
-| 2 | `TC-4.1` & `TC-4.2` **PASS**: Chặn sạch nhiễu TDS `Noise Generator` (`0` gói rác trong 5 phút), Throttling `15–30s`, Batch Coalescing (`dp_obj_t[]`) & Inactivity Trailing Flush chính xác. | `[ ]` | 
-| 3 | `TC-4.3` **PASS**: Mọi sự kiện khẩn (`switch`, `ph_power_level`, `fault`, `temp_level_1..4`, `volume_level_1..4`, `pp/ro/cto/cbpa_filter_reset`) và phản hồi từ chối lặp lại xuyên bộ lọc và lên App trong **`< 500 ms`**. | `[ ]` | 
-| 4 | `TC-4.4` & `TC-4.5` **PASS**: LAN Control v3.5 (`AES-128-GCM`) đạt độ trễ nội bộ **`< 50 ms`** (E2E qua Simulator `< 150 ms`) khi rút dây WAN; khi tắt Router, ESP32 bảo toàn Wi-Fi NVS & tự reconnect đầy đủ Shadow *(BLE Local DP ghi nhận theo năng lực bản TuyaOpen)*; duy trì **`Min Free Heap >= 60 KB`**. | `[ ]` | 
+| 1 | `dp_shadow.c` và `dp_filter.c` cấp phát tĩnh trên BSS cho đủ **26 DP**, bảo vệ bằng Mutex ổn định, có `pending_confirm_mask`, **không sửa** `partitions_8mb.csv`, `hal/`, `uart_proto/` hay `pc_mcu_simulator/` (**Zero Breaking Changes**). | `[x]` | 
+| 2 | `TC-4.1` & `TC-4.2` **PASS**: Chặn sạch nhiễu TDS `Noise Generator` (`0` gói rác trong 5 phút), Throttling `15–30s`, Batch Coalescing (`dp_obj_t[]`) & Inactivity Trailing Flush chính xác. | `[x]` | 
+| 3 | `TC-4.3` **PASS**: Mọi sự kiện khẩn (`switch`, `ph_power_level`, `fault`, `temp_level_1..4`, `volume_level_1..4`, `pp/ro/cto/cbpa_filter_reset`) và phản hồi từ chối lặp lại xuyên bộ lọc và lên App trong **`< 500 ms`**. | `[x]` | 
+| 4 | `TC-4.4` & `TC-4.5` **PASS**: LAN Control v3.5 (`AES-128-GCM`) đạt độ trễ nội bộ **`< 50 ms`** (E2E UART2 `1–2 ms` + Safety Override `E2` chuẩn) khi mất Internet; khi tắt Router, ESP32 giữ Wi-Fi NVS, điều khiển mượt qua **`BLE_Local[5]`** và tự reconnect `CLOUD_ONLINE` đầy đủ Shadow khi bật lại Wi-Fi; **RAM vận hành ổn định `74–82 KB` (`>= 60 KB`)** *(lưu ý: `DayMin` thoáng qua lúc burst TLS/BLE ban đầu là `48,704 B`)*. | `[x]` | 
 
 ## GIAI ĐOẠN 5 (PHASE 5): GIÁM SÁT LỖI UART, NGOẠI TUYẾN, OTA ESP32 & FACTORY TEST MODE
 

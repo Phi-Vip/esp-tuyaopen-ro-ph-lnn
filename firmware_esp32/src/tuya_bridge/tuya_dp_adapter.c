@@ -8,6 +8,8 @@
 #include <string.h>
 #include "app_config.h"
 #include "dp_engine/dp_confirm.h"
+#include "dp_engine/dp_filter.h"
+#include "dp_engine/dp_shadow.h"
 #include "dp_engine/eco_scheduler.h"
 #include "freertos/idf_additions.h"
 #include "tal_log.h"
@@ -47,8 +49,11 @@ static tuya_dp_adapter_stats_t s_stats;
 static bool                    s_inited        = false;
 static bool                    s_started       = false;
 static ro_net_state_t          s_prev_net_state        = RO_NET_STATE_BLE_LOCAL_ONLY;
+static bool                    s_prev_ble_conn         = false;
 static uint8_t                 s_eco_waking_mask       = 0U; /* Bit 0=hot, Bit 1=cold */
-static uint8_t                 s_force_sync_grp_mask   = 0U; /* Ép đẩy đủ 6 nhóm sau CLOUD_ONLINE */
+/* Vùng đệm tĩnh trên BSS cho task_dp_engine (Core 1), giữ stack frame gọn < 256 byte */
+static device_shadow_t         s_shadow_snap;
+static dp_filter_plan_t        s_filter_plan;
 
 static void tuya_dp_wake_task(void)
 {
@@ -60,13 +65,20 @@ static void tuya_dp_wake_task(void)
 static bool tuya_dp_can_report_tuya(void)
 {
     tuya_iot_client_t *client = tuya_net_mgr_get_client();
-    return (client != NULL) && client->is_activated;
+    /* Cho phép đẩy DP khi đã kích hoạt và có ÍT NHẤT 1 kênh thông:
+     * - Wi-Fi UP: phục vụ cả Cloud MQTT (8883) và LAN v3.5 (TCP 6668 khi rớt WAN)
+     * - BLE Local: phục vụ điều khiển gần BLE_DP khi Router Wi-Fi bị tắt nguồn */
+    return (client != NULL) && client->is_activated &&
+           (tuya_net_mgr_is_wifi_up() || tuya_net_mgr_is_ble_connected());
 }
 
-static void tuya_dp_report_objs(dp_obj_t *dps, uint16_t cnt, int flags)
+static OPERATE_RET tuya_dp_report_objs(dp_obj_t *dps, uint16_t cnt, int flags)
 {
-    if ((dps == NULL) || (cnt == 0U) || !tuya_dp_can_report_tuya()) {
-        return;
+    if ((dps == NULL) || (cnt == 0U)) {
+        return OPRT_INVALID_PARM;
+    }
+    if (!tuya_dp_can_report_tuya()) {
+        return OPRT_COM_ERROR;
     }
 
     tuya_iot_client_t *client = tuya_net_mgr_get_client();
@@ -77,19 +89,20 @@ static void tuya_dp_report_objs(dp_obj_t *dps, uint16_t cnt, int flags)
     int rt = tuya_iot_dp_obj_report(client, NULL, dps, cnt, flags);
     if (rt == OPRT_OK) {
         s_stats.cloud_reports_sent++;
-        PR_INFO("[RO_USER | DP_CLOUD] Da day %u DP len Tuya OK (flags=0x%x)",
+        PR_INFO("[RO_USER | DP_CLOUD] Da day Batch %u DP len Tuya OK (flags=0x%x)",
                 (unsigned)cnt, (unsigned)flags);
     } else {
         s_stats.cloud_report_errors++;
         PR_WARN("[RO_USER | DP_ERR] Day OBJ DP len Cloud that bai (sl=%u, flags=0x%x, err=%d)",
                 (unsigned)cnt, (unsigned)flags, rt);
     }
+    return rt;
 }
 
-static void tuya_dp_report_eco_raw_now(void)
+static OPERATE_RET tuya_dp_report_eco_raw_now(void)
 {
     if (!tuya_dp_can_report_tuya()) {
-        return;
+        return OPRT_COM_ERROR;
     }
 
     /* Dùng buffer byte thô có kích thước cố định để tránh VLA hay struct padding sai lệch
@@ -104,14 +117,23 @@ static void tuya_dp_report_eco_raw_now(void)
     int rt = tuya_iot_dp_raw_report(client, NULL, dp, 5000U);
     if (rt == OPRT_OK) {
         s_stats.cloud_reports_sent++;
+        (void)dp_shadow_update_eco_local(dp->data);
+        dp_shadow_state_t tmp_actual;
+        if (dp_shadow_get_mcu_actual(&tmp_actual) == OPRT_OK) {
+            (void)dp_shadow_mark_cloud_reported(DP_SHADOW_GRP_ECO_104,
+                                                &tmp_actual,
+                                                (uint32_t)tal_system_get_millisecond(),
+                                                false);
+        }
     } else {
         s_stats.cloud_report_errors++;
         PR_WARN("[RO_USER | DP_ERR] Day RAW DP 104 len Cloud that bai (err=%d)", rt);
     }
+    return rt;
 }
 
-/* Báo cáo tập hợp con (hoặc toàn bộ 1 nhóm) từ bản sao trạng thái xác nhận theo mặt nạ bitmask */
-static void tuya_dp_report_by_confirm_mask(uint32_t mask, const dp_confirmed_state_t *st, int flags)
+/* Báo cáo tập hợp con (hoặc toàn bộ 1 nhóm) từ RAM Device Shadow theo mặt nạ bitmask (dùng khi hoàn tác lỗi) */
+static void tuya_dp_report_by_confirm_mask(uint32_t mask, const dp_shadow_state_t *st, int flags)
 {
     dp_obj_t dps[6];
     uint16_t cnt = 0U;
@@ -208,6 +230,7 @@ static void tuya_dp_dispatch_ctrl(uart_ctrl_subcmd_t sub_cmd, uint8_t d1, uint8_
 {
     uint32_t cfm_bit = dp_confirm_bit_for_ctrl(sub_cmd, d1);
     dp_confirm_mark_pending(cfm_bit);
+    (void)dp_shadow_mark_pending(cfm_bit);
 
     PR_INFO("[RO_USER | DP_TX] Gui 0x12 xuong MCU (D0=0x%02X D1=%u D2=%u) -> cho xac nhan",
             (unsigned)sub_cmd, (unsigned)d1, (unsigned)d2);
@@ -215,25 +238,14 @@ static void tuya_dp_dispatch_ctrl(uart_ctrl_subcmd_t sub_cmd, uint8_t d1, uint8_
     OPERATE_RET rt = uart_tx_enqueue_ctrl(sub_cmd, d1, d2);
     if (rt != OPRT_OK) {
         /* Hàng đợi TX đầy hoặc lỗi nội bộ -> hoàn tác ngay Shadow cũ để App không bị treo */
-        dp_confirmed_state_t st;
-        dp_confirm_clear_and_snapshot(cfm_bit, &st);
-        tuya_dp_report_by_confirm_mask(cfm_bit, &st, DP_REPT_NO_FILTER_FLAG);
+        dp_confirm_clear_and_snapshot(cfm_bit, NULL);
+        (void)dp_shadow_clear_pending(cfm_bit);
+        dp_shadow_state_t st;
+        if (dp_shadow_get_mcu_actual(&st) == OPRT_OK) {
+            tuya_dp_report_by_confirm_mask(cfm_bit, &st, DP_REPT_NO_FILTER_FLAG);
+        }
         PR_WARN("[RO_USER | DP_ERR] Hang doi TX day khi gui 0x%02X (err=%d) -> hoan tac UI",
                 (unsigned)sub_cmd, rt);
-    }
-}
-
-/* Đánh dấu nhóm vừa kết nối Cloud cần ép đẩy 1 lượt (kể cả trùng cache SDK) cho đủ 6 nhóm */
-static uint8_t tuya_dp_grp_bit_for_cmd(uint8_t cmd)
-{
-    switch (cmd) {
-    case UART_CMD_STATUS_GROUP1: return (1U << 0);
-    case UART_CMD_TEMP_LEVELS:   return (1U << 1);
-    case UART_CMD_TDS_VALUES:    return (1U << 2);
-    case UART_CMD_VOL_LEVELS:    return (1U << 3);
-    case UART_CMD_FILTER_LIFE:   return (1U << 4);
-    case UART_CMD_WATER_TOTAL:   return (1U << 5);
-    default:                     return 0U;
     }
 }
 
@@ -254,19 +266,32 @@ static void tuya_dp_on_eco_apply(bool set_hot, bool hot_on, bool set_cold, bool 
     }
 }
 
-/* Xử lý một khung nhóm trạng thái thật từ Main MCU -> cập nhật Cloud/App */
-static void tuya_dp_handle_mcu_frame(const mcu_group_frame_t *frame)
+/* Nạp một khung nhóm trạng thái thật từ Main MCU vào RAM Device Shadow (việc đẩy Cloud do dp_filter quyết định) */
+static void tuya_dp_handle_mcu_frame(const mcu_group_frame_t *frame,
+                                     uint32_t now_ms,
+                                     uint32_t *io_resolved_mask)
 {
-    dp_confirmed_state_t prev;
-    (void)dp_confirm_get_snapshot(&prev);
+    dp_shadow_state_t prev;
+    (void)dp_shadow_get_mcu_actual(&prev);
 
     uint32_t resolved = 0U;
-    dp_confirmed_state_t st;
-    if (dp_confirm_apply_mcu_frame(frame, &resolved, &st) != OPRT_OK) {
+    bool     just_6   = false;
+    uint32_t frame_ms = (frame->rx_tick_ms != 0U) ? frame->rx_tick_ms : now_ms;
+
+    if (dp_shadow_apply_mcu_frame(frame, frame_ms, &resolved, &just_6) != OPRT_OK) {
         return;
     }
+    (void)dp_confirm_apply_mcu_frame(frame, NULL, NULL);
 
+    if (io_resolved_mask != NULL) {
+        *io_resolved_mask |= resolved;
+    }
     s_stats.mcu_frames_processed++;
+
+    dp_shadow_state_t st;
+    if (dp_shadow_get_mcu_actual(&st) != OPRT_OK) {
+        return;
+    }
 
     /* Nếu đang ở trong khung giờ ngủ Eco mà người dùng bấm bật nóng/lạnh trực tiếp trên
      * phím cảm ứng mặt máy (chuyển OFF->ON trong khi không phải lệnh thức từ Eco),
@@ -282,126 +307,113 @@ static void tuya_dp_handle_mcu_frame(const mcu_group_frame_t *frame)
         s_eco_waking_mask = 0U;
     }
 
-    uint8_t grp_bit = tuya_dp_grp_bit_for_cmd(frame->cmd);
-    if ((s_force_sync_grp_mask & grp_bit) != 0U) {
-        s_force_sync_grp_mask &= (uint8_t)(~grp_bit);
+    if (just_6) {
+        PR_NOTICE("[RO_USER | SHADOW] Da thu du 6 nhom UART dau tien -> kich hoat force_sync_all");
     }
-
-    /* Phase 3 chua bat bo loc Phase 4 -> dung DP_REPT_NO_FILTER_FLAG de moi thay doi tu MCU/Simulator
-     * deu day thang len Cloud/LAN ma khong bi cache noi bo cua dp_schema.c chan nham. */
-    int report_flags = DP_REPT_NO_FILTER_FLAG;
 
     switch (frame->cmd) {
-    case UART_CMD_STATUS_GROUP1: { /* 0x11 -> DP 101, 21, 15, 30, 102, 23 */
-        dp_obj_t dps[6] = {
-            {.id = RO_DP_SWITCH_HOT,     .type = PROP_BOOL,   .value = {.dp_bool   = st.switch_hot}},
-            {.id = RO_DP_SWITCH_COLD,    .type = PROP_BOOL,   .value = {.dp_bool   = st.switch_cold}},
-            {.id = RO_DP_CHILD_LOCK,     .type = PROP_BOOL,   .value = {.dp_bool   = st.child_lock}},
-            {.id = RO_DP_WASH,           .type = PROP_BOOL,   .value = {.dp_bool   = st.wash}},
-            {.id = RO_DP_PH_POWER_LEVEL, .type = PROP_VALUE,  .value = {.dp_value  = st.ph_power_level}},
-            {.id = RO_DP_FAULT,          .type = PROP_BITMAP, .value = {.dp_bitmap = st.fault_mask}}
-        };
-        tuya_dp_report_objs(dps, 6U, report_flags);
-        PR_NOTICE("[RO_USER | DP_%s] %s 0x11 -> App (nong=%d, lanh=%d, khoa=%d, rua=%d, pH=%u, loi=0x%04X)",
-                  (resolved != 0U) ? "OK" : "UP",
-                  (resolved != 0U) ? "MCU xac nhan" : "MCU gui",
-                  st.switch_hot ? 1 : 0, st.switch_cold ? 1 : 0,
-                  st.child_lock ? 1 : 0, st.wash ? 1 : 0,
-                  (unsigned)st.ph_power_level, (unsigned)st.fault_mask);
-        break;
-    }
-
-    case UART_CMD_TEMP_LEVELS: { /* 0x13 -> DP 105..108 */
-        dp_obj_t dps[4];
-        for (size_t i = 0; i < 4U; i++) {
-            dps[i] = (dp_obj_t){
-                .id    = (uint8_t)(RO_DP_TEMP_LEVEL_1 + i),
-                .type  = PROP_VALUE,
-                .value = {.dp_value = st.temp_levels[i]}
-            };
-        }
-        tuya_dp_report_objs(dps, 4U, report_flags);
+    case UART_CMD_STATUS_GROUP1:
         if (resolved != 0U) {
-            PR_NOTICE("[RO_USER | DP_OK] MCU xac nhan 0x13 -> App (4 muc nhiet=[%u,%u,%u,%u] C)",
+            PR_NOTICE("[RO_USER | DP_OK] MCU xac nhan 0x11 (nong=%d, lanh=%d, khoa=%d, rua=%d, pH=%u, loi=0x%04X)",
+                      st.switch_hot ? 1 : 0, st.switch_cold ? 1 : 0,
+                      st.child_lock ? 1 : 0, st.wash ? 1 : 0,
+                      (unsigned)st.ph_power_level, (unsigned)st.fault_mask);
+        } else {
+            PR_INFO("[RO_USER | DP_UP] MCU gui 0x11 (nong=%d, lanh=%d, khoa=%d, rua=%d, pH=%u, loi=0x%04X)",
+                    st.switch_hot ? 1 : 0, st.switch_cold ? 1 : 0,
+                    st.child_lock ? 1 : 0, st.wash ? 1 : 0,
+                    (unsigned)st.ph_power_level, (unsigned)st.fault_mask);
+        }
+        break;
+
+    case UART_CMD_TEMP_LEVELS:
+        if (resolved != 0U) {
+            PR_NOTICE("[RO_USER | DP_OK] MCU xac nhan 0x13 (4 muc nhiet=[%u,%u,%u,%u] C)",
                       (unsigned)st.temp_levels[0], (unsigned)st.temp_levels[1],
                       (unsigned)st.temp_levels[2], (unsigned)st.temp_levels[3]);
         } else {
-            PR_INFO("[RO_USER | DP_UP] MCU gui 0x13 -> App (4 muc nhiet=[%u,%u,%u,%u] C)",
-                    (unsigned)st.temp_levels[0], (unsigned)st.temp_levels[1],
-                    (unsigned)st.temp_levels[2], (unsigned)st.temp_levels[3]);
+            PR_DEBUG("[RO_USER | DP_UP] MCU gui 0x13 (4 muc nhiet=[%u,%u,%u,%u] C)",
+                     (unsigned)st.temp_levels[0], (unsigned)st.temp_levels[1],
+                     (unsigned)st.temp_levels[2], (unsigned)st.temp_levels[3]);
         }
         break;
-    }
 
-    case UART_CMD_TDS_VALUES: { /* 0x14 -> DP 2 (tds_in), DP 1 (tds_out) */
-        dp_obj_t dps[2] = {
-            {.id = RO_DP_TDS_IN,  .type = PROP_VALUE, .value = {.dp_value = st.tds_in}},
-            {.id = RO_DP_TDS_OUT, .type = PROP_VALUE, .value = {.dp_value = st.tds_out}}
-        };
-        tuya_dp_report_objs(dps, 2U, report_flags);
-        PR_INFO("[RO_USER | DP_UP] MCU gui 0x14 -> App (TDS vao=%u ppm, TDS ra=%u ppm)",
-                (unsigned)st.tds_in, (unsigned)st.tds_out);
+    case UART_CMD_TDS_VALUES:
+        /* Ha xuong muc DEBUG de test Noise Generator 1 Hz khong lam ngap man hinh UART0 */
+        PR_DEBUG("[RO_USER | DP_UP] MCU gui 0x14 (TDS vao=%u ppm, TDS ra=%u ppm)",
+                 (unsigned)st.tds_in, (unsigned)st.tds_out);
         break;
-    }
 
-    case UART_CMD_VOL_LEVELS: { /* 0x15 -> DP 109..112 */
-        dp_obj_t dps[4];
-        for (size_t i = 0; i < 4U; i++) {
-            dps[i] = (dp_obj_t){
-                .id    = (uint8_t)(RO_DP_VOLUME_LEVEL_1 + i),
-                .type  = PROP_VALUE,
-                .value = {.dp_value = st.volume_levels[i]}
-            };
-        }
-        tuya_dp_report_objs(dps, 4U, report_flags);
+    case UART_CMD_VOL_LEVELS:
         if (resolved != 0U) {
-            PR_NOTICE("[RO_USER | DP_OK] MCU xac nhan 0x15 -> App (4 muc nuoc=[%u,%u,%u,%u] mL)",
+            PR_NOTICE("[RO_USER | DP_OK] MCU xac nhan 0x15 (4 muc nuoc=[%u,%u,%u,%u] mL)",
                       (unsigned)st.volume_levels[0], (unsigned)st.volume_levels[1],
                       (unsigned)st.volume_levels[2], (unsigned)st.volume_levels[3]);
         } else {
-            PR_INFO("[RO_USER | DP_UP] MCU gui 0x15 -> App (4 muc nuoc=[%u,%u,%u,%u] mL)",
-                    (unsigned)st.volume_levels[0], (unsigned)st.volume_levels[1],
-                    (unsigned)st.volume_levels[2], (unsigned)st.volume_levels[3]);
+            PR_DEBUG("[RO_USER | DP_UP] MCU gui 0x15 (4 muc nuoc=[%u,%u,%u,%u] mL)",
+                     (unsigned)st.volume_levels[0], (unsigned)st.volume_levels[1],
+                     (unsigned)st.volume_levels[2], (unsigned)st.volume_levels[3]);
         }
         break;
-    }
 
-    case UART_CMD_FILTER_LIFE: { /* 0x16 -> DP 3, 5, 4, 6 + nhả cờ DP 19, 17, 18, 20 về false */
-        /* CẢNH BÁO ÁNH XẠ CHÉO LÕI LỌC: D0=DP3(L1), D1=DP5(L2), D2=DP4(L3), D3=DP6(L4) */
-        static const uint8_t s_life_dp_ids[4] = {
-            RO_DP_FILTER_LIFE_1, RO_DP_FILTER_LIFE_2, RO_DP_FILTER_LIFE_3, RO_DP_FILTER_LIFE_4
-        };
-        dp_obj_t dps[4];
-        for (size_t i = 0; i < 4U; i++) {
-            dps[i] = (dp_obj_t){
-                .id    = s_life_dp_ids[i],
-                .type  = PROP_VALUE,
-                .value = {.dp_value = st.filter_life[i]}
-            };
-        }
-        tuya_dp_report_objs(dps, 4U, report_flags);
-
+    case UART_CMD_FILTER_LIFE:
         if ((resolved & DP_CFM_MASK_GRP_0X16) != 0U) {
-            tuya_dp_report_by_confirm_mask(resolved & DP_CFM_MASK_GRP_0X16, &st, DP_REPT_NO_FILTER_FLAG);
             PR_NOTICE("[RO_USER | DP_OK] MCU xac nhan 0x16 Reset loi -> nha nut ve false");
         } else {
             /* Dung tu 'pct' thay cho '%%' vi tkl_log_output() goi vsnprintf them 1 lan nua */
-            PR_INFO("[RO_USER | DP_UP] MCU gui 0x16 -> App (L1=%u L2=%u L3=%u L4=%u pct)",
-                    (unsigned)st.filter_life[0], (unsigned)st.filter_life[1],
-                    (unsigned)st.filter_life[2], (unsigned)st.filter_life[3]);
+            PR_DEBUG("[RO_USER | DP_UP] MCU gui 0x16 (L1=%u L2=%u L3=%u L4=%u pct)",
+                     (unsigned)st.filter_life[0], (unsigned)st.filter_life[1],
+                     (unsigned)st.filter_life[2], (unsigned)st.filter_life[3]);
         }
         break;
-    }
 
-    case UART_CMD_WATER_TOTAL: { /* 0x17 -> DP 9 */
-        dp_obj_t dp = {.id = RO_DP_WATER_TOTAL, .type = PROP_VALUE, .value = {.dp_value = st.water_total}};
-        tuya_dp_report_objs(&dp, 1U, report_flags);
-        PR_INFO("[RO_USER | DP_UP] MCU gui 0x17 -> App (Tong nuoc=%u L)", (unsigned)st.water_total);
+    case UART_CMD_WATER_TOTAL:
+        PR_DEBUG("[RO_USER | DP_UP] MCU gui 0x17 (Tong nuoc=%u L)", (unsigned)st.water_total);
         break;
-    }
 
     default:
         break;
+    }
+}
+
+/* Đánh giá RAM Shadow qua bộ lọc Phase 4 và phát 1 gói Batch `dp_obj_t[]` ra ngoài vùng khóa Mutex */
+static void tuya_dp_flush_filter_and_report(uint32_t now_ms,
+                                            uint32_t resolved_mask,
+                                            uint8_t rx_frame_cnt,
+                                            uint8_t last_rx_cmd)
+{
+    if (dp_shadow_get_snapshot(&s_shadow_snap) != OPRT_OK) {
+        return;
+    }
+
+    bool has_work    = dp_filter_evaluate(&s_shadow_snap, now_ms, resolved_mask, &s_filter_plan);
+    bool emitted_obj = false;
+
+    if (has_work && (s_filter_plan.dp_count > 0U) && tuya_dp_can_report_tuya()) {
+        int flags = s_filter_plan.use_no_filter_flag ? DP_REPT_NO_FILTER_FLAG : 0;
+        if (tuya_dp_report_objs(s_filter_plan.dps, s_filter_plan.dp_count, flags) == OPRT_OK) {
+            emitted_obj = true;
+            (void)dp_shadow_mark_cloud_reported(s_filter_plan.reported_grp_mask,
+                                                &s_shadow_snap.mcu_actual,
+                                                now_ms,
+                                                s_filter_plan.is_telemetry_batch);
+            dp_filter_record_cloud_tx(&s_filter_plan);
+
+            if (s_filter_plan.is_trailing_flush) {
+                PR_NOTICE("[RO_USER | DP_FLUSH] Chot cuoi phien sau 30s nghi (TDS=%u/%u ppm, Nuoc=%u L)",
+                          (unsigned)s_shadow_snap.mcu_actual.tds_in,
+                          (unsigned)s_shadow_snap.mcu_actual.tds_out,
+                          (unsigned)s_shadow_snap.mcu_actual.water_total);
+            }
+        }
+    }
+
+    if (has_work && s_filter_plan.sync_eco_raw && tuya_dp_can_report_tuya()) {
+        (void)tuya_dp_report_eco_raw_now();
+    }
+
+    for (uint8_t i = 0U; i < rx_frame_cnt; i++) {
+        dp_filter_record_uart_rx(last_rx_cmd, emitted_obj && (i == 0U));
     }
 }
 
@@ -412,8 +424,8 @@ static void tuya_dp_handle_app_obj_evt(const dp_app_evt_t *evt)
     int32_t  ival  = evt->u.obj.val_int;
     bool     bval  = evt->u.obj.val_bool;
 
-    dp_confirmed_state_t st;
-    (void)dp_confirm_get_snapshot(&st);
+    dp_shadow_state_t st;
+    (void)dp_shadow_get_mcu_actual(&st);
 
     PR_INFO("[RO_USER | DP_RX] Xu ly DP %u (%s) | val=%ld bool=%d",
             (unsigned)dp_id, tuya_dp_short_name(dp_id), (long)ival, bval ? 1 : 0);
@@ -533,16 +545,17 @@ static void tuya_dp_handle_app_evt(const dp_app_evt_t *evt)
                 PR_WARN("[RO_USER | DP_ERR] Tu choi lich Eco DP 104 sai dinh dang (len=%u)", (unsigned)evt->u.raw.len);
             }
             /* Luôn xác nhận lại cấu hình thật đang giữ trong NVS (chỉ chạy nội bộ trên ESP32) */
-            tuya_dp_report_eco_raw_now();
+            (void)tuya_dp_report_eco_raw_now();
         }
         break;
 
     case DP_APP_EVT_CTRL_ROLLBACK: {
         s_stats.fail_fast_rollbacks++;
         uint32_t fail_bit = dp_confirm_bit_for_ctrl((uart_ctrl_subcmd_t)evt->u.fail.d0, evt->u.fail.d1);
-        dp_confirmed_state_t st;
-        dp_confirm_clear_and_snapshot(fail_bit, &st);
-        if (fail_bit != DP_CFM_BIT_NONE) {
+        dp_confirm_clear_and_snapshot(fail_bit, NULL);
+        (void)dp_shadow_clear_pending(fail_bit);
+        dp_shadow_state_t st;
+        if ((dp_shadow_get_mcu_actual(&st) == OPRT_OK) && (fail_bit != DP_CFM_BIT_NONE)) {
             tuya_dp_report_by_confirm_mask(fail_bit, &st, DP_REPT_NO_FILTER_FLAG);
         }
         PR_WARN("[RO_USER | DP_ERR] Huy lenh (D0=0x%02X D1=%u) sau %u lan Retry -> da hoan tac UI ve trang thai cu",
@@ -552,13 +565,11 @@ static void tuya_dp_handle_app_evt(const dp_app_evt_t *evt)
     }
 
     case DP_APP_EVT_SYNC_LOCAL_DPS: {
-        /* Đánh dấu toàn bộ 6 nhóm cần Force-Report khi 0x22 (D0=0x00) trả về sau reconnect */
-        s_force_sync_grp_mask = 0x3FU;
-        dp_confirmed_state_t st;
-        if (dp_confirm_get_snapshot(&st) == OPRT_OK) {
-            tuya_dp_report_by_confirm_mask(DP_CFM_MASK_GRP_0X16, &st, DP_REPT_NO_FILTER_FLAG);
-        }
-        tuya_dp_report_eco_raw_now();
+        /* Nạp lịch Eco NVS vào Shadow & bật force_sync_all để đẩy đủ 26 DP sau khi lên mạng */
+        uint8_t eco_raw[RO_ECO_SCHED_BYTES];
+        eco_sched_get_raw(eco_raw);
+        (void)dp_shadow_update_eco_local(eco_raw);
+        (void)dp_shadow_set_force_sync_all(true);
         break;
     }
 
@@ -572,13 +583,19 @@ bool tuya_dp_adapter_step_once(uint32_t wait_ms)
     static uint32_t s_last_eco_tick_ms = 0U;
     bool            handled_any        = false;
     bool            progressed         = true;
+    uint32_t        resolved_mask      = 0U;
+    uint8_t         rx_frame_cnt       = 0U;
+    uint8_t         last_rx_cmd        = 0U;
+    uint32_t        now_ms             = (uint32_t)tal_system_get_millisecond();
 
     while (progressed) {
         progressed = false;
 
         mcu_group_frame_t rx_frame;
         if ((s_mcu_rx_queue != NULL) && (xQueueReceive(s_mcu_rx_queue, &rx_frame, 0U) == pdTRUE)) {
-            tuya_dp_handle_mcu_frame(&rx_frame);
+            tuya_dp_handle_mcu_frame(&rx_frame, now_ms, &resolved_mask);
+            rx_frame_cnt++;
+            last_rx_cmd = rx_frame.cmd;
             progressed  = true;
             handled_any = true;
         }
@@ -591,12 +608,31 @@ bool tuya_dp_adapter_step_once(uint32_t wait_ms)
         }
     }
 
-    uint32_t now_ms = (uint32_t)tal_system_get_millisecond();
+    /* Khúc cua bàn giao BLE Local <-> Wi-Fi/Cloud:
+     * - Khi App vừa nối BLE lúc mất Router (!wifi_up): ép đồng bộ lại đủ Shadow để App hiển thị đúng.
+     * - Khi BLE vừa ngắt và Wi-Fi đang UP: ép đẩy lại Shadow lên Cloud/LAN phòng trạng thái đổi lúc offline. */
+    bool ble_conn_now = tuya_net_mgr_is_ble_connected();
+    bool wifi_up_now  = tuya_net_mgr_is_wifi_up();
+    if (!s_prev_ble_conn && ble_conn_now && !wifi_up_now) {
+        PR_NOTICE("[RO_USER | BLE_LOCAL] App ket noi BLE Local -> dong bo 26 DP tu Shadow");
+        (void)dp_shadow_set_force_sync_all(true);
+    } else if (s_prev_ble_conn && !ble_conn_now && wifi_up_now) {
+        PR_NOTICE("[RO_USER | BLE_LOCAL] Ngat BLE Local -> dong bo lai Shadow len Cloud/LAN");
+        (void)dp_shadow_set_force_sync_all(true);
+    }
+    s_prev_ble_conn = ble_conn_now;
+
+    /* Đánh giá bộ lọc Phase 4 sau khi rút cạn hàng đợi để gom tối đa thành 1 gói Batch `dp_obj_t[]`,
+     * đồng thời kiểm tra định kỳ mỗi 1s cho cửa sổ Throttling 20s và Trailing Flush 30s. */
+    now_ms = (uint32_t)tal_system_get_millisecond();
+    tuya_dp_flush_filter_and_report(now_ms, resolved_mask, rx_frame_cnt, last_rx_cmd);
+
     if ((now_ms - s_last_eco_tick_ms) >= RO_SYS_MON_PERIOD_MS) {
         s_last_eco_tick_ms = now_ms;
-        dp_confirmed_state_t st;
-        if (dp_confirm_get_snapshot(&st) == OPRT_OK) {
-            eco_sched_tick(st.switch_hot, st.switch_cold, st.has_group_0x11);
+        dp_shadow_state_t st;
+        if (dp_shadow_get_mcu_actual(&st) == OPRT_OK) {
+            bool has_0x11 = ((st.valid_grp_mask & DP_SHADOW_GRP_0X11) != 0U);
+            eco_sched_tick(st.switch_hot, st.switch_cold, has_0x11);
         }
     }
 
@@ -629,6 +665,12 @@ OPERATE_RET tuya_dp_adapter_init(void)
         return rt;
     }
 
+    rt = dp_shadow_init();
+    if (rt != OPRT_OK) {
+        return rt;
+    }
+    dp_filter_init();
+
     rt = eco_sched_init(&(eco_sched_cfg_t){
         .apply_cb = tuya_dp_on_eco_apply,
         .time_fn  = NULL,
@@ -636,6 +678,10 @@ OPERATE_RET tuya_dp_adapter_init(void)
     if (rt != OPRT_OK) {
         return rt;
     }
+
+    uint8_t eco_raw[RO_ECO_SCHED_BYTES];
+    eco_sched_get_raw(eco_raw);
+    (void)dp_shadow_update_eco_local(eco_raw);
 
     s_mcu_rx_queue  = xQueueCreate(TUYA_DP_MCU_RX_QUEUE_LEN, sizeof(mcu_group_frame_t));
     s_app_evt_queue = xQueueCreate(TUYA_DP_APP_EVT_QUEUE_LEN, sizeof(dp_app_evt_t));
@@ -645,9 +691,11 @@ OPERATE_RET tuya_dp_adapter_init(void)
     }
 
     memset(&s_stats, 0, sizeof(s_stats));
+    memset(&s_shadow_snap, 0, sizeof(s_shadow_snap));
+    memset(&s_filter_plan, 0, sizeof(s_filter_plan));
     s_prev_net_state      = RO_NET_STATE_BLE_LOCAL_ONLY;
+    s_prev_ble_conn       = false;
     s_eco_waking_mask     = 0U;
-    s_force_sync_grp_mask = 0U;
     s_inited              = true;
 
     PR_INFO("[RO_USER | DP] Khoi tao DP Adapter OK (mcu_q=%u, app_q=%u)",
@@ -770,11 +818,15 @@ void tuya_dp_adapter_on_net_state_change(ro_net_state_t new_state)
         return;
     }
 
+    /* Kích hoạt đồng bộ đầy đủ 26 DP khi vừa kết nối Wi-Fi (LAN v3.5) hoặc vừa lên Cloud MQTT */
+    bool was_wifi_down = (s_prev_net_state != RO_NET_STATE_WIFI_NO_CLOUD) &&
+                         (s_prev_net_state != RO_NET_STATE_CLOUD_ONLINE);
+    bool rising_lan    = was_wifi_down && (new_state == RO_NET_STATE_WIFI_NO_CLOUD);
     bool rising_online = (s_prev_net_state != RO_NET_STATE_CLOUD_ONLINE) &&
                          (new_state == RO_NET_STATE_CLOUD_ONLINE);
     s_prev_net_state = new_state;
 
-    if (rising_online) {
+    if (rising_lan || rising_online) {
         dp_app_evt_t evt = {.type = DP_APP_EVT_SYNC_LOCAL_DPS};
         if (xQueueSend(s_app_evt_queue, &evt, 0U) == pdTRUE) {
             tuya_dp_wake_task();

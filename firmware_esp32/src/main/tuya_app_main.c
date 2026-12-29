@@ -10,6 +10,7 @@
  */
 
 #include "app_config.h"
+#include "dp_engine/dp_filter.h"
 #include "dp_schema.h"
 #include "hal/hal_board.h"
 #include "hal/hal_uart.h"
@@ -107,19 +108,23 @@ static void ro_cli_status_cmd(int argc, char *argv[])
     POSIX_TM_S tm_now = {0};
     bool       has_tm = (tuya_time_sync_get_local(&tm_now) == OPRT_OK);
     size_t     uart_rx_buf = 0U;
-    uart_parser_stats_t     rx_st = {0};
-    uart_tx_stats_t         tx_st = {0};
-    tuya_dp_adapter_stats_t dp_st = {0};
+    uart_parser_stats_t     rx_st   = {0};
+    uart_tx_stats_t         tx_st   = {0};
+    tuya_dp_adapter_stats_t dp_st   = {0};
+    dp_filter_stats_t       filt_st = {0};
     (void)hal_uart_get_rx_buffered_len(&uart_rx_buf);
     (void)uart_parser_get_stats(&rx_st);
     (void)uart_tx_get_stats(&tx_st);
     (void)tuya_dp_adapter_get_stats(&dp_st);
+    dp_filter_get_stats(&filt_st);
 
-    PR_NOTICE("[RO_USER | CLI] === Trang thai he thong RO ESP32 (Phase 3) ===");
-    PR_NOTICE("[RO_USER | CLI] Mang         : %s (wifi=%d, cloud=%d)",
+    PR_NOTICE("[RO_USER | CLI] === Trang thai he thong RO ESP32 (Phase 4) ===");
+    PR_NOTICE("[RO_USER | CLI] Mang         : %s (wifi=%d, cloud=%d, lan_v35=%u, ble_dp=%d)",
               tuya_net_mgr_state_str(tuya_net_mgr_get_state()),
               tuya_net_mgr_is_wifi_up() ? 1 : 0,
-              tuya_net_mgr_is_cloud_online() ? 1 : 0);
+              tuya_net_mgr_is_cloud_online() ? 1 : 0,
+              (unsigned)tuya_net_mgr_get_lan_client_count(),
+              tuya_net_mgr_is_ble_connected() ? 1 : 0);
     PR_NOTICE("[RO_USER | CLI] RAM Free/Min : %d / %u bytes",
               tal_system_get_free_heap_size(),
               (unsigned)esp_get_minimum_free_heap_size());
@@ -136,6 +141,10 @@ static void ro_cli_status_cmd(int argc, char *argv[])
               (unsigned)dp_st.mcu_frames_processed, (unsigned)dp_st.app_cmds_received,
               (unsigned)dp_st.app_cmds_rejected, (unsigned)dp_st.cloud_reports_sent,
               (unsigned)dp_st.cloud_report_errors, (unsigned)dp_st.fail_fast_rollbacks);
+    PR_NOTICE("[RO_USER | CLI] Filter Loc   : uart_rx=%u, cloud_tx=%u, urgent=%u, flush30s=%u, giu_loc=%u, tiet_kiem=%u pct",
+              (unsigned)filt_st.uart_rx_cnt, (unsigned)filt_st.cloud_tx_cnt,
+              (unsigned)filt_st.urgent_bypass_cnt, (unsigned)filt_st.trailing_flush_cnt,
+              (unsigned)filt_st.deadband_drop_cnt, (unsigned)filt_st.saved_pct);
     PR_NOTICE("[RO_USER | CLI] CoreDump     : %s | Chot OTA: %s",
               s_coredump_present ? "CO LOI" : "sach",
               s_ota_confirmed ? "roi" : "cho_60s");
@@ -279,8 +288,10 @@ static void task_sys_monitor(void *arg)
             UBaseType_t rx_wm  = (rx_hdl != NULL) ? uxTaskGetStackHighWaterMark(rx_hdl) : 0U;
             UBaseType_t tx_wm  = (tx_hdl != NULL) ? uxTaskGetStackHighWaterMark(tx_hdl) : 0U;
             UBaseType_t dp_wm  = (dp_hdl != NULL) ? uxTaskGetStackHighWaterMark(dp_hdl) : 0U;
+            dp_filter_stats_t filt_st = {0};
+            dp_filter_get_stats(&filt_st);
 
-            PR_INFO("[RO_USER | SYS_MON] Core=%d | Mang=%s | RAM=%d B (DayMin=%u B) | StackDu: mon=%u iot=%u rx=%u tx=%u dp=%u",
+            PR_INFO("[RO_USER | SYS_MON] Core=%d | Mang=%s | RAM=%d B (DayMin=%u B) | StackDu: mon=%u iot=%u rx=%u tx=%u dp=%u | Filter: rx=%u tx=%u tiet_kiem=%u pct",
                     (int)xPortGetCoreID(),
                     tuya_net_mgr_state_str(tuya_net_mgr_get_state()),
                     free_heap,
@@ -289,7 +300,10 @@ static void task_sys_monitor(void *arg)
                     (unsigned)iot_wm,
                     (unsigned)rx_wm,
                     (unsigned)tx_wm,
-                    (unsigned)dp_wm);
+                    (unsigned)dp_wm,
+                    (unsigned)filt_st.uart_rx_cnt,
+                    (unsigned)filt_st.cloud_tx_cnt,
+                    (unsigned)filt_st.saved_pct);
 
             /* Vùng cảnh báo đỏ SRAM: Báo động nếu Heap rớt dưới ngưỡng an toàn 60 KB */
             if ((uint32_t)free_heap < RO_MIN_FREE_HEAP_WARN_BYTES) {
